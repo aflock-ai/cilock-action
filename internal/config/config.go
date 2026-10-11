@@ -42,7 +42,6 @@ type Config struct {
 	// Binary
 	Version         string
 	CilockBinaryURL string
-	CilockArgs      []string
 
 	// Attestation
 	Attestations []string

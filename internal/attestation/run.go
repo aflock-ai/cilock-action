@@ -208,7 +208,7 @@ func RunAction(ctx context.Context, cfg *config.Config, actionCfg *ActionConfig,
 		return code, err
 	})
 
-	attestors := []attestation.Attestor{material.New(), gaAttestor, product.New()}
+	attestors := []attestation.Attestor{material.New(), gaAttestor, product.New(productOptions(cfg)...)}
 	if pa := platformAttestor(cfg); pa != nil {
 		attestors = append(attestors, pa)
 	}
@@ -319,8 +319,27 @@ func buildTimestampers(cfg *config.Config) []timestamp.Timestamper {
 	return ts
 }
 
+// productOptions applies the product-include-glob and product-exclude-glob
+// inputs. They were parsed and then dropped: product.New() was built with no
+// options, so a `bin/*` glob still recorded every file (#12367). A glob other
+// than the default "*" is the operator's explicit intent, as the CLI marks a
+// changed --attestor-product-include-glob.
+func productOptions(cfg *config.Config) []product.Option {
+	var opts []product.Option
+	if g := cfg.ProductIncludeGlob; g != "" {
+		opts = append(opts, product.WithIncludeGlob(g))
+		if g != "*" {
+			opts = append(opts, product.WithIncludeGlobUserIntent(true))
+		}
+	}
+	if g := cfg.ProductExcludeGlob; g != "" {
+		opts = append(opts, product.WithExcludeGlob(g))
+	}
+	return opts
+}
+
 func buildAttestors(cfg *config.Config, command []string) ([]attestation.Attestor, error) {
-	attestors := []attestation.Attestor{product.New(), material.New()}
+	attestors := []attestation.Attestor{product.New(productOptions(cfg)...), material.New()}
 	if pa := platformAttestor(cfg); pa != nil {
 		attestors = append(attestors, pa)
 	}

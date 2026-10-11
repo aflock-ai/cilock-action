@@ -82,7 +82,7 @@ func ParseGitLab() (*config.Config, error) {
 	// Attestations
 	attestStr := glEnvDefault("ATTESTATIONS", "environment git gitlab")
 	if attestStr != "" {
-		c.Attestations = strings.Fields(attestStr)
+		c.Attestations = splitAttestations(attestStr)
 	}
 
 	// Hashes
@@ -114,9 +114,9 @@ func ParseGitLab() (*config.Config, error) {
 		c.IntermediatePaths = strings.Split(v, ",")
 	}
 
-	// Additional args
+	// Additional args: applied by nothing, so refused rather than dropped (#12367).
 	if v := glEnv("ARGS"); v != "" {
-		c.CilockArgs = strings.Fields(v)
+		return nil, unsupportedCilockArgs("CILOCK_ARGS", v)
 	}
 
 	// Sensitive keys

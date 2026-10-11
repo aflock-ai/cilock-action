@@ -167,16 +167,79 @@ func TestParseGitHub_Intermediates(t *testing.T) {
 	assert.Equal(t, []string{"cert1.pem", "cert2.pem", "cert3.pem"}, cfg.IntermediatePaths)
 }
 
-func TestParseGitHub_CilockArgs(t *testing.T) {
+// #12367: the Action runs CI/lock in process and applies no raw flag, so
+// cilock-args was parsed and silently dropped (--attestor-product-include-glob,
+// --trace, --material-manifest, ...). It is refused instead, naming what would
+// have been ignored.
+func TestParseGitHub_CilockArgsAreRefusedNotDropped(t *testing.T) {
 	clearAllGitHubInputs(t)
 
 	t.Setenv("INPUT_STEP", "test")
 	t.Setenv("INPUT_COMMAND", "echo hi")
-	t.Setenv("INPUT_CILOCK_ARGS", "--verbose --dry-run")
+	t.Setenv("INPUT_CILOCK_ARGS", `--attestor-product-include-glob "bin/*" --vault-token s.SECRET`)
+
+	cfg, err := ParseGitHub()
+	require.Error(t, err)
+	assert.Nil(t, cfg)
+	assert.Contains(t, err.Error(), "cilock-args is not supported")
+	// Raw arguments can carry credentials; the refusal never repeats them.
+	assert.NotContains(t, err.Error(), "s.SECRET")
+	assert.NotContains(t, err.Error(), "bin/*")
+}
+
+// An explicitly empty spelling does not mask a non-empty one: the input was
+// given, with a value, under the other spelling.
+func TestParseGitHub_EmptySpellingDoesNotMaskTheOther(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "test")
+	t.Setenv("INPUT_COMMAND", "echo hi")
+	t.Setenv("INPUT_PLATFORM_URL", "")
+	t.Setenv("INPUT_PLATFORM-URL", "https://judge.example.com")
 
 	cfg, err := ParseGitHub()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"--verbose", "--dry-run"}, cfg.CilockArgs)
+	assert.Equal(t, "https://judge.example.com", cfg.PlatformURL)
+}
+
+// #12367: `platform-url: ${{ vars.X }}` with X unset reaches the Action as an
+// empty input, which defaulted to the hosted platform. An empty value is
+// refused; an absent one still takes the default.
+func TestParseGitHub_EmptyPlatformURLIsRefused(t *testing.T) {
+	for _, key := range []string{"INPUT_PLATFORM_URL", "INPUT_PLATFORM-URL"} {
+		t.Run(key, func(t *testing.T) {
+			clearAllGitHubInputs(t)
+			t.Setenv("INPUT_STEP", "test")
+			t.Setenv("INPUT_COMMAND", "echo hi")
+			t.Setenv(key, "  ")
+
+			cfg, err := ParseGitHub()
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), "platform-url is set but empty")
+		})
+	}
+
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "test")
+	t.Setenv("INPUT_COMMAND", "echo hi")
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.Equal(t, DefaultPlatformURL, cfg.PlatformURL, "an absent input keeps the default")
+}
+
+// #12367: the CLI's --attestations takes a comma list, and `environment,git`
+// copied into the Action failed as one unknown attestor.
+func TestParseGitHub_AttestationsSplitOnCommasAndSpaces(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "test")
+	t.Setenv("INPUT_COMMAND", "echo hi")
+	// CRLF and tabs, as a YAML block scalar or a Windows-edited workflow
+	// delivers them, still separate attestors as strings.Fields did.
+	t.Setenv("INPUT_ATTESTATIONS", "environment,git\r\ngithub,\t sbom")
+
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"environment", "git", "github", "sbom"}, cfg.Attestations)
 }
 
 func TestParseGitHub_EnvAddSensitiveKey(t *testing.T) {

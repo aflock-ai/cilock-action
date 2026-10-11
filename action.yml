@@ -36,11 +36,11 @@ inputs:
   cilock-binary-url:
     description: "Custom URL for pre-built cilock binary"
   cilock-args:
-    description: "Additional raw args passed through to cilock"
+    description: "Not supported: the Action runs CI/lock in process and applies no raw flags, so any value is refused. Use the matching input (for example product-include-glob), or the cilock CLI."
 
   # === Attestation ===
   attestations:
-    description: "Space-separated attestor list"
+    description: "Attestor list, separated by spaces or commas"
     default: "environment git github"
   outfile:
     description: "Output file for signed envelope"
@@ -80,7 +80,7 @@ inputs:
 
   # === TestifySec Platform ===
   platform-url:
-    description: "TestifySec platform URL. All service URLs are derived from this. Self-hosted customers override this."
+    description: "TestifySec platform URL. All service URLs are derived from this. Self-hosted customers override this. An empty value (for example an unset variable) is refused rather than defaulting to the hosted platform."
     default: "https://platform.testifysec.com"
   product:
     description: |

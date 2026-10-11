@@ -204,3 +204,24 @@ func TestParseGitLab_AllSignerFields(t *testing.T) {
 	assert.Equal(t, "https://vault.example.com", cfg.VaultURL)
 	assert.Equal(t, "s.abc123", cfg.VaultToken)
 }
+
+// #12367, the GitLab half: CILOCK_ARGS is refused rather than dropped, and the
+// attestor list splits on commas as well as spaces.
+func TestParseGitLab_ArgsRefusedAndCommaAttestations(t *testing.T) {
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_COMMAND", "go test ./...")
+	t.Setenv("CILOCK_STEP", "test")
+	t.Setenv("CILOCK_ARGS", "--trace")
+	cfg, err := ParseGitLab()
+	require.Error(t, err)
+	assert.Nil(t, cfg)
+	assert.Contains(t, err.Error(), "CILOCK_ARGS is not supported")
+
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_COMMAND", "go test ./...")
+	t.Setenv("CILOCK_STEP", "test")
+	t.Setenv("CILOCK_ATTESTATIONS", "environment,git gitlab")
+	cfg, err = ParseGitLab()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"environment", "git", "gitlab"}, cfg.Attestations)
+}

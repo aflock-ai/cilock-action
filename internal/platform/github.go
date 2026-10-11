@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/aflock-ai/rookery/plugins/attestors/commandrun"
 
@@ -114,6 +115,16 @@ func ParseGitHub() (*config.Config, error) {
 		BuilderPreset:   ghInput("BUILDER_PRESET"),
 	}
 
+	// An explicitly empty platform-url is not "use the default". A workflow
+	// that passes `platform-url: ${{ vars.X }}` with X unset hands the Action
+	// "", and the default would send signing, timestamping and upload to the
+	// hosted platform the operator meant to replace (#12367). An omitted
+	// input never reaches here empty: the runner fills in action.yml's default.
+	if ghInputSetEmpty("PLATFORM_URL") {
+		return nil, fmt.Errorf("platform-url is set but empty (an unset variable?); refusing to default to %s. "+
+			"Set it to your platform's URL, or remove the input to use the hosted platform deliberately", DefaultPlatformURL)
+	}
+
 	// Derive service URLs from platform-url (archivista, fulcio, tsa)
 	defaultArchivista, defaultFulcio, defaultTSA := derivePlatformURL()
 	c.ArchivistaServer = ghInputDefault("ARCHIVISTA_SERVER", defaultArchivista)
@@ -126,10 +137,12 @@ func ParseGitHub() (*config.Config, error) {
 	// `platform-binding: skip` opts out of the fail-closed product-binding gate.
 	c.PlatformBindingSkip = strings.EqualFold(ghInput("PLATFORM_BINDING"), "skip")
 
-	// Attestations — space-separated list
+	// Attestations — separated by spaces or commas. The CLI's flag takes a
+	// comma list, and docs copied from it into the Action failed with
+	// `unknown attestor "environment,git"` (#12367).
 	attestStr := ghInputDefault("ATTESTATIONS", DefaultAttestations)
 	if attestStr != "" {
-		c.Attestations = strings.Fields(attestStr)
+		c.Attestations = splitAttestations(attestStr)
 	}
 
 	// Hashes — space-separated
@@ -162,9 +175,10 @@ func ParseGitHub() (*config.Config, error) {
 		c.IntermediatePaths = strings.Split(v, ",")
 	}
 
-	// cilock-args — space-separated additional raw args
+	// cilock-args: the Action runs CI/lock in process and applies none of
+	// them, so a flag here was silently dropped (#12367). Refuse instead.
 	if v := ghInput("CILOCK_ARGS"); v != "" {
-		c.CilockArgs = strings.Fields(v)
+		return nil, unsupportedCilockArgs("cilock-args", v)
 	}
 
 	// env-add-sensitive-key — comma-separated
@@ -223,21 +237,53 @@ func parseScriptCapture(v string) (commandrun.ScriptCaptureMode, error) {
 	return mode, nil
 }
 
+// ghInputLookup is the Action's one presence-aware read of an input. GitHub
+// Actions sets INPUT_<NAME> with the name uppercased and its hyphens kept, so
+// "action-ref" arrives as INPUT_ACTION-REF. Both the underscore and the hyphen
+// spelling are read. value is the first non-empty one (trimmed). present says
+// whether either spelling exists at all, even empty, which is how an explicitly
+// empty input is told apart from an omitted one.
+func ghInputLookup(name string) (value string, present bool) {
+	keys := []string{"INPUT_" + name}
+	if hyphenated := strings.ReplaceAll(name, "_", "-"); hyphenated != name {
+		keys = append(keys, "INPUT_"+hyphenated)
+	}
+	for _, key := range keys {
+		v, ok := os.LookupEnv(key)
+		present = present || ok
+		if v = strings.TrimSpace(v); v != "" {
+			return v, true
+		}
+	}
+	return "", present
+}
+
 // ghInput reads a GitHub Actions input from INPUT_<NAME>.
 func ghInput(name string) string {
-	// GitHub Actions sets INPUT_<NAME> with the input name uppercased.
-	// However, hyphens in input names are preserved (not converted to underscores),
-	// e.g. "action-ref" → INPUT_ACTION-REF. We check both variants:
-	// underscore (INPUT_ACTION_REF) and hyphen (INPUT_ACTION-REF).
-	if v := strings.TrimSpace(os.Getenv("INPUT_" + name)); v != "" {
-		return v
-	}
-	// Try the hyphenated version: ACTION_REF → ACTION-REF
-	hyphenated := strings.ReplaceAll(name, "_", "-")
-	if hyphenated == name {
-		return "" // no underscore to substitute; already checked above
-	}
-	return strings.TrimSpace(os.Getenv("INPUT_" + hyphenated))
+	v, _ := ghInputLookup(name)
+	return v
+}
+
+// ghInputSetEmpty reports whether the input was given but every spelling of it
+// is empty after trimming.
+func ghInputSetEmpty(name string) bool {
+	v, present := ghInputLookup(name)
+	return present && v == ""
+}
+
+// splitAttestations splits an attestor list on commas and any whitespace,
+// CRLF included, as strings.Fields did before commas were accepted.
+func splitAttestations(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+// unsupportedCilockArgs is the refusal for raw CI/lock flags the Action would
+// otherwise drop without a word. It does not repeat the value: raw arguments
+// can carry credentials, and a step log is no place for them.
+func unsupportedCilockArgs(input, _ string) error {
+	return fmt.Errorf("%s is not supported: the Action runs CI/lock in process and does not apply raw flags, "+
+		"so its value would be ignored. Use the matching Action input (for example product-include-glob or trace), "+
+		"or run the cilock CLI for flags the Action does not expose", input)
 }
 
 // ghInputDefault reads a GitHub Actions input with a default value.
