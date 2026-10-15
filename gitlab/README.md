@@ -30,8 +30,8 @@ All configuration uses `CILOCK_*` environment variables:
 | `CILOCK_COMMAND` | Shell command to run (required) | |
 | `CILOCK_ACTION_BASE_URL` | https:// directory of your mirror holding `<version>/cilock-action_<os>_<arch>.tar.gz` and `<version>/checksums.txt` (required; the job stops without it) | |
 | `CILOCK_VERSION` | Release directory under the base URL | `latest` |
-| `CILOCK_ATTESTATIONS` | Space-separated attestor list | `environment git gitlab` |
-| `CILOCK_ENABLE_ARCHIVISTA` | Store attestations in Archivista | `true` |
+| `CILOCK_ATTESTATIONS` | Attestor list, separated by spaces or commas | `environment git gitlab` |
+| `CILOCK_ENABLE_ARCHIVISTA` | Store attestations in Archivista. Set but empty (an unset `$VAR`) is refused | `true` |
 | `CILOCK_ARCHIVISTA_SERVER` | Archivista server URL | `https://web.platform.testifysec.com` |
 | `CILOCK_ENABLE_SIGSTORE` | Enable Sigstore/Fulcio signing | `false` |
 | `CILOCK_KEY` | Path to signing key (file signer) | |

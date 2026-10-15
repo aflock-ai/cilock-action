@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,8 +33,11 @@ func clearAllGitHubInputs(t *testing.T) {
 		"INPUT_FULCIO_TOKEN",
 		"TESTIFYSEC_API_KEY",
 	}
+	// Absent, not empty: an explicitly empty input is refused for some inputs
+	// (#12367), and an omitted one with a default never arrives empty.
 	for _, key := range inputs {
 		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
 	}
 }
 
@@ -225,6 +229,40 @@ func TestParseGitHub_EmptyPlatformURLIsRefused(t *testing.T) {
 	cfg, err := ParseGitHub()
 	require.NoError(t, err)
 	assert.Equal(t, DefaultPlatformURL, cfg.PlatformURL, "an absent input keeps the default")
+}
+
+// #12367: an explicitly empty enable-archivista or enable-sigstore (an unset
+// `${{ vars.X }}`) meant true, so the operator's "off" became an upload or a
+// keyless signing call. action.yml defaults both to "true", so an omitted
+// input never arrives empty; an empty one is refused.
+func TestParseGitHub_EmptyEnableInputsAreRefused(t *testing.T) {
+	for _, tc := range []struct{ key, input string }{
+		{"INPUT_ENABLE_ARCHIVISTA", "enable-archivista"},
+		{"INPUT_ENABLE-ARCHIVISTA", "enable-archivista"},
+		{"INPUT_ENABLE_SIGSTORE", "enable-sigstore"},
+		{"INPUT_ENABLE-SIGSTORE", "enable-sigstore"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			clearAllGitHubInputs(t)
+			t.Setenv("INPUT_STEP", "test")
+			t.Setenv("INPUT_COMMAND", "echo hi")
+			t.Setenv(tc.key, " ")
+
+			cfg, err := ParseGitHub()
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), tc.input+" is set but empty")
+		})
+	}
+
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "test")
+	t.Setenv("INPUT_COMMAND", "echo hi")
+	t.Setenv("INPUT_ENABLE-ARCHIVISTA", "false")
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.False(t, cfg.EnableArchivista, "an explicit false still turns upload off")
+	assert.True(t, cfg.EnableSigstore, "an absent input keeps the default")
 }
 
 // #12367: the CLI's --attestations takes a comma list, and `environment,git`

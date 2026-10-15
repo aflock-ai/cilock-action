@@ -124,6 +124,14 @@ func ParseGitHub() (*config.Config, error) {
 		return nil, fmt.Errorf("platform-url is set but empty (an unset variable?); refusing to default to %s. "+
 			"Set it to your platform's URL, or remove the input to use the hosted platform deliberately", DefaultPlatformURL)
 	}
+	// The same holds for the two switches that default to on: an empty value
+	// meant true, so an unset variable meant to say "off" uploaded or signed.
+	for _, name := range []string{"ENABLE_ARCHIVISTA", "ENABLE_SIGSTORE"} {
+		if ghInputSetEmpty(name) {
+			return nil, fmt.Errorf("%s is set but empty (an unset variable?); refusing to default to true. "+
+				"Set it to true or false", strings.ToLower(strings.ReplaceAll(name, "_", "-")))
+		}
+	}
 
 	// Derive service URLs from platform-url (archivista, fulcio, tsa)
 	defaultArchivista, defaultFulcio, defaultTSA := derivePlatformURL()

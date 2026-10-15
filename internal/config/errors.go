@@ -20,4 +20,5 @@ var (
 	ErrNoCommandOrAction    = errors.New("one of 'command' or 'action-ref' is required")
 	ErrBothCommandAndAction = errors.New("only one of 'command' or 'action-ref' may be specified")
 	ErrNoStep               = errors.New("'step' is required")
+	ErrCommandRunWithAction = errors.New("'attestations' lists command-run, but with 'action-ref' the github-action attestor records the action and no command-run is recorded; remove command-run, or use 'command'")
 )

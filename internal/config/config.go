@@ -16,6 +16,8 @@
 package config
 
 import (
+	"slices"
+
 	"github.com/aflock-ai/rookery/platformauth"
 	"github.com/aflock-ai/rookery/plugins/attestors/commandrun"
 )
@@ -140,6 +142,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Step == "" {
 		return ErrNoStep
+	}
+	if c.ActionRef != "" && slices.Contains(c.Attestations, "command-run") {
+		return ErrCommandRunWithAction
 	}
 	return nil
 }

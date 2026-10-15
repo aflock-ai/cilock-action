@@ -68,6 +68,16 @@ func ParseGitLab() (*config.Config, error) {
 		ProductExcludeGlob: glEnv("PRODUCT_EXCLUDE_GLOB"),
 	}
 
+	// `CILOCK_PLATFORM_URL: $X` with X unset expands to "". That is not an
+	// opt-out: the default sent signing, timestamping and upload to the hosted
+	// platform, and an empty CILOCK_ENABLE_ARCHIVISTA meant true (#12367).
+	for _, name := range []string{"PLATFORM_URL", "ENABLE_ARCHIVISTA"} {
+		if v, ok := os.LookupEnv("CILOCK_" + name); ok && strings.TrimSpace(v) == "" {
+			return nil, fmt.Errorf("CILOCK_%s is set but empty (an unset variable?); refusing to use its default. "+
+				"Set a value, or remove the variable to take the default deliberately", name)
+		}
+	}
+
 	// Derive service URLs from platform-url
 	glPlatformURL := glEnvDefault("PLATFORM_URL", DefaultPlatformURL)
 	glPlatformURL = strings.TrimRight(glPlatformURL, "/")

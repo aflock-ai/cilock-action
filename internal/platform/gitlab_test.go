@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,8 +28,11 @@ func clearAllGitLabInputs(t *testing.T) {
 		"CILOCK_PRODUCT_INCLUDE_GLOB", "CILOCK_PRODUCT_EXCLUDE_GLOB",
 		"TESTIFYSEC_API_KEY",
 	}
+	// Absent, not empty: an explicitly empty variable is refused for some
+	// inputs (#12367).
 	for _, key := range inputs {
 		t.Setenv(key, "")
+		require.NoError(t, os.Unsetenv(key))
 	}
 }
 
@@ -224,4 +228,30 @@ func TestParseGitLab_ArgsRefusedAndCommaAttestations(t *testing.T) {
 	cfg, err = ParseGitLab()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"environment", "git", "gitlab"}, cfg.Attestations)
+}
+
+// #12367, the GitLab half: `CILOCK_PLATFORM_URL: $X` with X unset expands to
+// "", which meant the hosted platform, and an empty CILOCK_ENABLE_ARCHIVISTA
+// meant true. Neither is an opt-out, so both are refused.
+func TestParseGitLab_EmptyPlatformURLAndArchivistaAreRefused(t *testing.T) {
+	for _, key := range []string{"CILOCK_PLATFORM_URL", "CILOCK_ENABLE_ARCHIVISTA"} {
+		t.Run(key, func(t *testing.T) {
+			clearAllGitLabInputs(t)
+			t.Setenv("CILOCK_COMMAND", "go test ./...")
+			t.Setenv("CILOCK_STEP", "test")
+			t.Setenv(key, "  ")
+			cfg, err := ParseGitLab()
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), key+" is set but empty")
+		})
+	}
+
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_COMMAND", "go test ./...")
+	t.Setenv("CILOCK_STEP", "test")
+	cfg, err := ParseGitLab()
+	require.NoError(t, err)
+	assert.Equal(t, DefaultPlatformURL, cfg.PlatformURL, "an absent variable keeps the default")
+	assert.True(t, cfg.EnableArchivista, "an absent variable keeps the default")
 }

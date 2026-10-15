@@ -102,14 +102,14 @@ inputs:
 
   # === Archivista (derived from platform-url, override for advanced use) ===
   enable-archivista:
-    description: "Store attestations in Archivista"
+    description: "Store attestations in Archivista. An empty value (for example an unset variable) is refused rather than meaning true."
     default: "true"
   archivista-server:
     description: "Archivista server URL (derived from platform-url if not set)"
 
   # === Sigstore / Fulcio (derived from platform-url, override for advanced use) ===
   enable-sigstore:
-    description: "Enable Sigstore/Fulcio signing"
+    description: "Enable Sigstore/Fulcio signing. An empty value (for example an unset variable) is refused rather than meaning true."
     default: "true"
   fulcio-url:
     description: "Fulcio server URL (derived from platform-url if not set)"

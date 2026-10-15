@@ -88,3 +88,15 @@ func TestValidate_AllFieldsPopulated(t *testing.T) {
 	}
 	require.NoError(t, c.Validate())
 }
+
+// #12367: with action-ref the github-action attestor records the action and no
+// command-run is added, so a listed command-run was dropped without a word and
+// a policy requiring it failed later, at verify. It is refused up front.
+func TestValidate_ActionRefRefusesCommandRun(t *testing.T) {
+	c := &Config{ActionRef: "actions/checkout@v4", Step: "checkout", Attestations: []string{"environment", "command-run"}}
+	require.ErrorIs(t, c.Validate(), ErrCommandRunWithAction)
+
+	// With a command, command-run is recorded anyway, so listing it is fine.
+	c = &Config{Command: "go test ./...", Step: "test", Attestations: []string{"command-run"}}
+	require.NoError(t, c.Validate())
+}
