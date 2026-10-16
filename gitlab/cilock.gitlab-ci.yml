@@ -13,6 +13,7 @@
 #     image: <a private-registry image with curl, tar and sha256sum>
 #     variables:
 #       CILOCK_ACTION_BASE_URL: "https://mirror.example.internal/cilock-action"
+#       CILOCK_PLATFORM_URL: "https://testifysec.example.internal"
 #       CILOCK_STEP: build
 #       CILOCK_COMMAND: "go build -o myapp ./cmd/myapp"
 
@@ -25,10 +26,11 @@
     # Pin a FULL release tag (e.g. "v1.0.4") for a pinned version.
     CILOCK_VERSION: "latest"
     CILOCK_ENABLE_ARCHIVISTA: "true"
-    CILOCK_ARCHIVISTA_SERVER: "https://web.platform.testifysec.com"
+    # No Archivista, timestamp or Fulcio server here: cilock-action derives
+    # each from CILOCK_PLATFORM_URL when it is unset, and a default here would
+    # override the platform the job names.
     CILOCK_ATTESTATIONS: "environment git gitlab"
     CILOCK_HASHES: "sha256"
-    CILOCK_TIMESTAMP_SERVERS: "https://tsa.platform.testifysec.com/api/v1/timestamp"
     CILOCK_PRODUCT_INCLUDE_GLOB: "*"
   before_script:
     - |

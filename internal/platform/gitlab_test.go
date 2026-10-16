@@ -15,7 +15,7 @@ func clearAllGitLabInputs(t *testing.T) {
 		"CILOCK_COMMAND", "CILOCK_ACTION_REF", "CILOCK_STEP",
 		"CILOCK_OUTFILE", "CILOCK_WORKINGDIR", "CILOCK_TRACE",
 		"CILOCK_ATTESTATIONS", "CILOCK_HASHES", "CILOCK_SUBJECTS",
-		"CILOCK_ENABLE_ARCHIVISTA", "CILOCK_ARCHIVISTA_SERVER",
+		"CILOCK_PLATFORM_URL", "CILOCK_ENABLE_ARCHIVISTA", "CILOCK_ARCHIVISTA_SERVER",
 		"CILOCK_ENABLE_SIGSTORE", "CILOCK_FULCIO_URL",
 		"CILOCK_FULCIO_OIDC_CLIENT_ID", "CILOCK_FULCIO_OIDC_ISSUER",
 		"CILOCK_FULCIO_TOKEN",
@@ -254,4 +254,22 @@ func TestParseGitLab_EmptyPlatformURLAndArchivistaAreRefused(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, DefaultPlatformURL, cfg.PlatformURL, "an absent variable keeps the default")
 	assert.True(t, cfg.EnableArchivista, "an absent variable keeps the default")
+}
+
+// TestParseGitLab_PlatformURLDerivesEndpoints (#13099): a job that names only
+// CILOCK_PLATFORM_URL uploads to, timestamps against and signs with that
+// platform, never the hosted default.
+func TestParseGitLab_PlatformURLDerivesEndpoints(t *testing.T) {
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_STEP", "build")
+	t.Setenv("CILOCK_COMMAND", "make")
+	t.Setenv("CILOCK_PLATFORM_URL", "https://testifysec.corp.example/")
+
+	cfg, err := ParseGitLab()
+	require.NoError(t, err)
+
+	assert.Equal(t, "https://testifysec.corp.example", cfg.PlatformURL)
+	assert.Equal(t, "https://testifysec.corp.example/archivista", cfg.ArchivistaServer)
+	assert.Equal(t, []string{"https://testifysec.corp.example/api/v1/timestamp"}, cfg.TimestampServers)
+	assert.Equal(t, "https://testifysec.corp.example", cfg.FulcioURL)
 }

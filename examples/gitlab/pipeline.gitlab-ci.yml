@@ -13,6 +13,8 @@ stages:
   - verify
 
 variables:
+  # Required by the template: your mirror of the cilock-action release assets.
+  CILOCK_ACTION_BASE_URL: "https://mirror.example.internal/cilock-action"
   CILOCK_KEY: "${CI_PROJECT_DIR}/signing-key.pem"
 
 build:
@@ -21,7 +23,7 @@ build:
   variables:
     CILOCK_STEP: build
     CILOCK_COMMAND: "make build"
-    CILOCK_OUTFILE: attestation-build
+    CILOCK_OUTFILE: attestation-build.json
   artifacts:
     paths:
       - bin/
@@ -36,7 +38,7 @@ test:
   variables:
     CILOCK_STEP: test
     CILOCK_COMMAND: "make test"
-    CILOCK_OUTFILE: attestation-test
+    CILOCK_OUTFILE: attestation-test.json
   artifacts:
     paths:
       - attestation-test*.json
@@ -51,7 +53,7 @@ publish:
     CILOCK_STEP: publish
     CILOCK_COMMAND: "make docker-push"
     CILOCK_ATTESTATIONS: "environment git gitlab oci"
-    CILOCK_OUTFILE: attestation-publish
+    CILOCK_OUTFILE: attestation-publish.json
   artifacts:
     paths:
       - attestation-publish*.json

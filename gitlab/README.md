@@ -16,6 +16,7 @@ build:
   image: <private-registry image with curl, tar and sha256sum>
   variables:
     CILOCK_ACTION_BASE_URL: "https://mirror.example.internal/cilock-action"
+    CILOCK_PLATFORM_URL: "https://testifysec.example.internal"
     CILOCK_STEP: build
     CILOCK_COMMAND: "go build -o myapp ./cmd/myapp"
 ```
@@ -32,7 +33,9 @@ All configuration uses `CILOCK_*` environment variables:
 | `CILOCK_VERSION` | Release directory under the base URL | `latest` |
 | `CILOCK_ATTESTATIONS` | Attestor list, separated by spaces or commas | `environment git gitlab` |
 | `CILOCK_ENABLE_ARCHIVISTA` | Store attestations in Archivista. Set but empty (an unset `$VAR`) is refused | `true` |
-| `CILOCK_ARCHIVISTA_SERVER` | Archivista server URL | `https://web.platform.testifysec.com` |
+| `CILOCK_PLATFORM_URL` | TestifySec platform the job uploads to, timestamps against and signs with. Set but empty (an unset `$VAR`) is refused | `https://platform.testifysec.com` |
+| `CILOCK_ARCHIVISTA_SERVER` | Archivista server URL | `<CILOCK_PLATFORM_URL>/archivista` |
+| `CILOCK_TIMESTAMP_SERVERS` | Space-separated timestamp server URLs | `<CILOCK_PLATFORM_URL>/api/v1/timestamp` |
 | `CILOCK_ENABLE_SIGSTORE` | Enable Sigstore/Fulcio signing | `false` |
 | `CILOCK_KEY` | Path to signing key (file signer) | |
 | `CILOCK_OUTFILE` | Output file for signed envelope | |

@@ -247,3 +247,17 @@ func TestPlatformTemplateInstallsIntoAPrivateDirectory(t *testing.T) {
 		})
 	}
 }
+
+// TestLegacyTemplateLeavesEndpointsToThePlatformURL (#13099): the job defaults
+// must not name an Archivista, timestamp or Fulcio server. cilock-action
+// derives each from CILOCK_PLATFORM_URL only when it is unset
+// (internal/platform/gitlab.go), so a template default overrides the platform a
+// job names and sends its evidence to a host the job never chose.
+func TestLegacyTemplateLeavesEndpointsToThePlatformURL(t *testing.T) {
+	vars, _ := legacyJob(t)["variables"].(map[string]any)
+	for _, name := range []string{"CILOCK_ARCHIVISTA_SERVER", "CILOCK_TIMESTAMP_SERVERS", "CILOCK_FULCIO_URL"} {
+		if v, has := vars[name]; has {
+			t.Errorf(".cilock sets %s=%v; it must be derived from CILOCK_PLATFORM_URL", name, v)
+		}
+	}
+}
