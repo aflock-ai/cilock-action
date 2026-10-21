@@ -117,7 +117,7 @@ jobs:
 
       - name: Run shim unit tests
         working-directory: shim
-        run: node --test resolve.test.js
+        run: node --test resolve.test.js download.test.js
 
       - name: Load the action's entry point dependencies
         working-directory: shim
