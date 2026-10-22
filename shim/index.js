@@ -1,13 +1,13 @@
-const core = require("@actions/core");
-const tc = require("@actions/tool-cache");
-const exec = require("@actions/exec");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 
 const { resolveAsset, resolveBaseURL, parseChecksums } = require("./resolve");
+const toolkit = require("./toolkit");
 
-async function run() {
+// run takes its three collaborators as a parameter so index.test.js can fake
+// the network; the action itself always runs with the builtin toolkit.
+async function run({ core, tc, exec } = toolkit) {
   try {
     const rawVersion =
       core.getInput("version") || process.env.GITHUB_ACTION_REF || "latest";
@@ -65,4 +65,8 @@ async function run() {
   }
 }
 
-run();
+if (require.main === module) {
+  run();
+}
+
+module.exports = { run };
