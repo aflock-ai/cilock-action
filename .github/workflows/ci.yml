@@ -97,14 +97,13 @@ jobs:
           echo "## Test Coverage: ${COVERAGE}%" >> "$GITHUB_STEP_SUMMARY"
           go tool cover -func=coverage.out | tail -20 >> "$GITHUB_STEP_SUMMARY"
 
-  # The action's entrypoint is shim/index.js running against the COMMITTED
-  # shim/node_modules — there is no build/bundle step. Two gates keep that
-  # honest: the shim's own unit tests (platform/arch → asset mapping,
-  # version resolution, checksum parsing), and a vendor-sync check that
-  # fails if node_modules drifts from package-lock.json (a dep bump without
-  # re-vendoring would otherwise ship silently stale).
+  # The action's entrypoint is shim/index.js, run as-is with no install or
+  # build step, so the shim uses Node builtins only. Two gates keep that
+  # honest: the shim's own tests (asset mapping, version resolution,
+  # checksum refusal, download retry, outputs), and a check that
+  # package.json declares no dependencies and the entry point loads.
   shim:
-    name: Shim (tests + vendored node_modules sync)
+    name: Shim (tests + dependency-free entry point)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout cilock-action
@@ -119,28 +118,15 @@ jobs:
         working-directory: shim
         run: node --test resolve.test.js download.test.js index.test.js
 
-      - name: Load the action's entry point dependencies
+      - name: Shim is dependency-free and its entry point loads
         working-directory: shim
-        # THE PROPERTY THAT ACTUALLY BROKE. The sync check above proves
-        # node_modules matches package-lock.json; it does not prove the shipped
-        # entry point can load. Those come apart — a badly resolving lockfile,
-        # or --omit=dev pruning something needed at run time, leaves porcelain
-        # clean while the action still dies at step start, which is exactly
-        # what shipped in every tag up to v4.2.0 ("Cannot find module
-        # './lib/dispatcher/client'", reached from @actions/http-client →
-        # undici). This step fails RED on that tree and passes on a complete
-        # one, before a single user runs it.
-        run: node -e "require('@actions/core'); require('@actions/tool-cache'); require('@actions/exec')"
-
-      - name: Verify vendored node_modules matches package-lock.json
-        working-directory: shim
-        run: |
-          npm ci --no-audit --no-fund
-          if [ -n "$(git status --porcelain .)" ]; then
-            git status --porcelain .
-            echo "::error::shim/node_modules is out of sync with package-lock.json — run 'npm ci' in shim/ and commit the result"
-            exit 1
-          fi
+        # Loading the shipped entry point is the property that broke in every
+        # published tag up to v4.2.0 ("Cannot find module
+        # './lib/dispatcher/client'", reached from the then-vendored
+        # @actions/http-client -> undici). The shim now has no dependencies,
+        # and this keeps it that way: a dependency would mean vendoring
+        # node_modules again, since the action has no install step.
+        run: node -e "const p = require('./package.json'); const d = ['dependencies', 'optionalDependencies', 'peerDependencies'].flatMap((k) => Object.keys(p[k] || {})); if (d.length) { console.error('the action shim must stay dependency-free (it ships with no install step, so a dependency means vendoring node_modules again); package.json lists ' + d.join(', ')); process.exit(1) } require('./index.js')"
 
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})

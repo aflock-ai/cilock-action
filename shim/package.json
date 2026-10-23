@@ -6,13 +6,5 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test resolve.test.js download.test.js index.test.js"
-  },
-  "dependencies": {
-    "@actions/core": "^1.10.0",
-    "@actions/exec": "^1.1.1",
-    "@actions/tool-cache": "^2.0.1"
-  },
-  "overrides": {
-    "undici": "^6.28.1"
   }
 }
