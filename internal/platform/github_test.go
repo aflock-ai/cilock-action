@@ -32,12 +32,33 @@ func clearAllGitHubInputs(t *testing.T) {
 		"INPUT_ACTION-REF", // hyphenated variant
 		"INPUT_FULCIO_TOKEN",
 		"TESTIFYSEC_API_KEY",
+		// Archivista OIDC defaults on when the job can mint a token, which
+		// drops the API-key header (#15822's merge queue).
+		"INPUT_ARCHIVISTA_OIDC", "INPUT_ARCHIVISTA-OIDC", "INPUT_ARCHIVISTA_AUDIENCE",
+		"ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
 	}
 	// Absent, not empty: an explicitly empty input is refused for some inputs
 	// (#12367), and an omitted one with a default never arrives empty.
 	for _, key := range inputs {
 		t.Setenv(key, "")
 		require.NoError(t, os.Unsetenv(key))
+	}
+}
+
+// The tests run inside GitHub Actions jobs, and a job granted id-token: write
+// carries ACTIONS_ID_TOKEN_REQUEST_URL and _TOKEN. ParseGitHub reads the URL to
+// turn Archivista OIDC on by default, which drops the API-key header, so a test
+// that expects the header failed only on such a runner (merge queue of #15822).
+// clearAllGitHubInputs must leave the process as a job without those.
+func TestClearAllGitHubInputsClearsTheRunnersOIDCRequest(t *testing.T) {
+	for _, k := range []string{"ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "INPUT_ARCHIVISTA_OIDC", "INPUT_ARCHIVISTA-OIDC", "INPUT_ARCHIVISTA_AUDIENCE"} {
+		t.Setenv(k, "set-by-the-runner")
+	}
+	clearAllGitHubInputs(t)
+	for _, k := range []string{"ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "INPUT_ARCHIVISTA_OIDC", "INPUT_ARCHIVISTA-OIDC", "INPUT_ARCHIVISTA_AUDIENCE"} {
+		if v, ok := os.LookupEnv(k); ok {
+			t.Errorf("%s=%q survived clearAllGitHubInputs", k, v)
+		}
 	}
 }
 
