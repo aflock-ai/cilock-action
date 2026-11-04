@@ -51,15 +51,6 @@ func ParseGitLab() (*config.Config, error) {
 		KeyPath:         glEnv("KEY"),
 		CertificatePath: glEnv("CERTIFICATE"),
 
-		// KMS
-		KMSRef:          glEnv("KMS_REF"),
-		KMSAWSProfile:   glEnv("KMS_AWS_PROFILE"),
-		KMSGCPCredsFile: glEnv("KMS_GCP_CREDENTIALS_FILE"),
-
-		// Vault
-		VaultURL:   glEnv("VAULT_URL"),
-		VaultToken: glEnv("VAULT_TOKEN"),
-
 		// Environment filtering
 		EnvFilterSensitiveVars: glEnvBool("ENV_FILTER_SENSITIVE_VARS"),
 
@@ -127,6 +118,13 @@ func ParseGitLab() (*config.Config, error) {
 	// Additional args: applied by nothing, so refused rather than dropped (#12367).
 	if v := glEnv("ARGS"); v != "" {
 		return nil, unsupportedCilockArgs("CILOCK_ARGS", v)
+	}
+
+	// KMS and Vault reach no signer here either (see ParseGitHub).
+	for _, in := range []string{"KMS_REF", "KMS_AWS_PROFILE", "KMS_GCP_CREDENTIALS_FILE", "VAULT_URL", "VAULT_TOKEN"} {
+		if glEnv(in) != "" {
+			return nil, unappliedInput("CILOCK_" + in)
+		}
 	}
 
 	// Sensitive keys

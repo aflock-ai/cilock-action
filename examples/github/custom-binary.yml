@@ -1,7 +1,11 @@
-# Builder integration: custom cilock binary
+# Custom binary: run a cilock-action binary you built
 #
-# Uses rookery-builder to compile a cilock binary with only
-# the plugins you need, reducing binary size and attack surface.
+# Build a cilock-action binary with only the plugins you need (rookery-builder),
+# publish it, and point the Action at it. The URL must serve the cilock-action
+# program, not the cilock CLI: the shim runs it with no arguments and it reads
+# the INPUT_* variables itself. The shim checks no checksum for a custom URL,
+# so serve it from a host you control. The Action does not build the binary:
+# builder-preset and builder-manifest are refused.
 
 name: Build with Custom Binary
 on:
@@ -18,23 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Option 1: Use a builder preset (minimal, cicd, all)
       - uses: aflock-ai/cilock-action@v1
         with:
           step: build
           command: "make build"
-          builder-preset: minimal
-
-      # Option 2: Use a builder manifest for full control
-      - uses: aflock-ai/cilock-action@v1
-        with:
-          step: test
-          command: "make test"
-          builder-manifest: .rookery/builder.yml
-
-      # Option 3: Point to a pre-built custom binary
-      - uses: aflock-ai/cilock-action@v1
-        with:
-          step: lint
-          command: "make lint"
-          cilock-binary-url: "https://artifacts.example.com/cilock-custom-linux-amd64"
+          cilock-binary-url: "https://artifacts.example.com/cilock-action-custom-linux-amd64"

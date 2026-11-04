@@ -90,29 +90,12 @@ func ParseGitHub() (*config.Config, error) {
 		KeyPath:         ghInput("KEY"),
 		CertificatePath: ghInput("CERTIFICATE"),
 
-		// KMS
-		KMSRef:          ghInput("KMS_REF"),
-		KMSAWSProfile:   ghInput("KMS_AWS_PROFILE"),
-		KMSGCPCredsFile: ghInput("KMS_GCP_CREDENTIALS_FILE"),
-
-		// Vault
-		VaultURL:   ghInput("VAULT_URL"),
-		VaultToken: ghInput("VAULT_TOKEN"),
-
 		// Environment filtering
 		EnvFilterSensitiveVars: ghInputBool("ENV_FILTER_SENSITIVE_VARS"),
 
 		// Product/Material
 		ProductIncludeGlob: ghInputDefault("PRODUCT_INCLUDE_GLOB", DefaultProductIncludeGlob),
 		ProductExcludeGlob: ghInput("PRODUCT_EXCLUDE_GLOB"),
-
-		// Attestor exports
-		AttestorSBOMExport: ghInputBool("ATTESTOR_SBOM_EXPORT"),
-		AttestorSLSAExport: ghInputBool("ATTESTOR_SLSA_EXPORT"),
-
-		// Builder
-		BuilderManifest: ghInput("BUILDER_MANIFEST"),
-		BuilderPreset:   ghInput("BUILDER_PRESET"),
 	}
 
 	// An explicitly empty platform-url is not "use the default". A workflow
@@ -187,6 +170,23 @@ func ParseGitHub() (*config.Config, error) {
 	// them, so a flag here was silently dropped (#12367). Refuse instead.
 	if v := ghInput("CILOCK_ARGS"); v != "" {
 		return nil, unsupportedCilockArgs("cilock-args", v)
+	}
+
+	// Inputs action.yml declares that nothing applies: the Action builds only
+	// the Fulcio and file signers and links no SBOM/SLSA export and no
+	// rookery-builder. Refused, as cilock-args is, so a workflow that asked
+	// for KMS signing is not handed a Fulcio signature without a word.
+	for _, in := range []string{"KMS_REF", "KMS_AWS_PROFILE", "KMS_GCP_CREDENTIALS_FILE",
+		"VAULT_URL", "VAULT_TOKEN", "BUILDER_MANIFEST", "BUILDER_PRESET"} {
+		if ghInput(in) != "" {
+			return nil, unappliedInput(strings.ToLower(strings.ReplaceAll(in, "_", "-")))
+		}
+	}
+	// The exports default to "false" in action.yml; only a request is refused.
+	for _, in := range []string{"ATTESTOR_SBOM_EXPORT", "ATTESTOR_SLSA_EXPORT"} {
+		if ghInputBool(in) {
+			return nil, unappliedInput(strings.ToLower(strings.ReplaceAll(in, "_", "-")))
+		}
 	}
 
 	// env-add-sensitive-key — comma-separated
@@ -292,6 +292,15 @@ func unsupportedCilockArgs(input, _ string) error {
 	return fmt.Errorf("%s is not supported: the Action runs CI/lock in process and does not apply raw flags, "+
 		"so its value would be ignored. Use the matching Action input (for example product-include-glob or trace), "+
 		"or run the cilock CLI for flags the Action does not expose", input)
+}
+
+// unappliedInput is the refusal for an input the Action accepts but has
+// nothing to apply it with. Like unsupportedCilockArgs it never repeats the
+// value, which for a vault-token is a credential.
+func unappliedInput(input string) error {
+	return fmt.Errorf("%s is not supported: the Action signs with Fulcio or a key file only and has no KMS, Vault, "+
+		"SBOM/SLSA export or rookery-builder support, so its value would be ignored. "+
+		"Use the cilock CLI with a binary built for that signer or export", input)
 }
 
 // ghInputDefault reads a GitHub Actions input with a default value.

@@ -155,15 +155,11 @@ func TestParseGitHub_BooleanInputs(t *testing.T) {
 	t.Setenv("INPUT_COMMAND", "echo hi")
 	t.Setenv("INPUT_TRACE", "true")
 	t.Setenv("INPUT_ENV_FILTER_SENSITIVE_VARS", "TRUE")
-	t.Setenv("INPUT_ATTESTOR_SBOM_EXPORT", "True")
-	t.Setenv("INPUT_ATTESTOR_SLSA_EXPORT", "false")
 
 	cfg, err := ParseGitHub()
 	require.NoError(t, err)
 	assert.True(t, cfg.Trace)
 	assert.True(t, cfg.EnvFilterSensitiveVars)
-	assert.True(t, cfg.AttestorSBOMExport)
-	assert.False(t, cfg.AttestorSLSAExport)
 }
 
 func TestParseGitHub_BoolDefaultsOverride(t *testing.T) {
@@ -411,21 +407,11 @@ func TestParseGitHub_AllSignerFields(t *testing.T) {
 	t.Setenv("INPUT_COMMAND", "echo hi")
 	t.Setenv("INPUT_KEY", "/path/to/key.pem")
 	t.Setenv("INPUT_CERTIFICATE", "/path/to/cert.pem")
-	t.Setenv("INPUT_KMS_REF", "awskms:///alias/my-key")
-	t.Setenv("INPUT_KMS_AWS_PROFILE", "prod")
-	t.Setenv("INPUT_KMS_GCP_CREDENTIALS_FILE", "/path/to/creds.json")
-	t.Setenv("INPUT_VAULT_URL", "https://vault.example.com")
-	t.Setenv("INPUT_VAULT_TOKEN", "s.abc123")
 
 	cfg, err := ParseGitHub()
 	require.NoError(t, err)
 	assert.Equal(t, "/path/to/key.pem", cfg.KeyPath)
 	assert.Equal(t, "/path/to/cert.pem", cfg.CertificatePath)
-	assert.Equal(t, "awskms:///alias/my-key", cfg.KMSRef)
-	assert.Equal(t, "prod", cfg.KMSAWSProfile)
-	assert.Equal(t, "/path/to/creds.json", cfg.KMSGCPCredsFile)
-	assert.Equal(t, "https://vault.example.com", cfg.VaultURL)
-	assert.Equal(t, "s.abc123", cfg.VaultToken)
 }
 
 func TestParseGitHub_MultipleHashes(t *testing.T) {
@@ -489,16 +475,50 @@ func TestGhInput_NoUnderscoreSkipsHyphenLookup(t *testing.T) {
 	assert.Equal(t, "", result)
 }
 
-func TestParseGitHub_BuilderFields(t *testing.T) {
-	clearAllGitHubInputs(t)
+// The Action builds only the Fulcio and file signers and links no SBOM or
+// SLSA export and no rookery-builder, so these inputs were parsed and then
+// applied by nothing: a workflow that set kms-ref signed with Fulcio and was
+// never told. Each is refused, naming the input and never its value (a
+// vault-token is a credential). The same mechanism as cilock-args (#12367).
+func TestParseGitHub_UnappliedInputsAreRefusedNotDropped(t *testing.T) {
+	for _, tc := range []struct{ env, input, value string }{
+		{"INPUT_KMS_REF", "kms-ref", "awskms:///alias/SECRETKEY"},
+		{"INPUT_KMS_AWS_PROFILE", "kms-aws-profile", "SECRETPROFILE"},
+		{"INPUT_KMS_GCP_CREDENTIALS_FILE", "kms-gcp-credentials-file", "/SECRET/creds.json"},
+		{"INPUT_VAULT_URL", "vault-url", "https://SECRET.vault.example"},
+		{"INPUT_VAULT_TOKEN", "vault-token", "s.SECRET"},
+		{"INPUT_BUILDER_MANIFEST", "builder-manifest", "SECRET-builder.yaml"},
+		{"INPUT_BUILDER_PRESET", "builder-preset", "SECRETpreset"},
+		{"INPUT_ATTESTOR_SBOM_EXPORT", "attestor-sbom-export", "true"},
+		{"INPUT_ATTESTOR_SLSA_EXPORT", "attestor-slsa-export", "TRUE"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			clearAllGitHubInputs(t)
+			t.Setenv("INPUT_STEP", "test")
+			t.Setenv("INPUT_COMMAND", "echo hi")
+			t.Setenv(tc.env, tc.value)
 
+			cfg, err := ParseGitHub()
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), tc.input+" is not supported")
+			if tc.value != "true" && tc.value != "TRUE" {
+				assert.NotContains(t, err.Error(), tc.value)
+			}
+		})
+	}
+}
+
+// action.yml defaults both export inputs to "false", so the runner hands
+// every run INPUT_ATTESTOR_*_EXPORT=false. That is the absence of a request,
+// not a request, and must parse.
+func TestParseGitHub_ExportInputsAtTheirDefaultParse(t *testing.T) {
+	clearAllGitHubInputs(t)
 	t.Setenv("INPUT_STEP", "test")
 	t.Setenv("INPUT_COMMAND", "echo hi")
-	t.Setenv("INPUT_BUILDER_MANIFEST", "builder.yaml")
-	t.Setenv("INPUT_BUILDER_PRESET", "cicd")
+	t.Setenv("INPUT_ATTESTOR_SBOM_EXPORT", "false")
+	t.Setenv("INPUT_ATTESTOR_SLSA_EXPORT", "false")
 
-	cfg, err := ParseGitHub()
+	_, err := ParseGitHub()
 	require.NoError(t, err)
-	assert.Equal(t, "builder.yaml", cfg.BuilderManifest)
-	assert.Equal(t, "cicd", cfg.BuilderPreset)
 }

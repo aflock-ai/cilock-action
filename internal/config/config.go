@@ -103,15 +103,6 @@ type Config struct {
 	CertificatePath   string
 	IntermediatePaths []string
 
-	// KMS
-	KMSRef          string
-	KMSAWSProfile   string
-	KMSGCPCredsFile string
-
-	// Vault
-	VaultURL   string
-	VaultToken string
-
 	// Timestamps
 	TimestampServers []string
 
@@ -122,14 +113,6 @@ type Config struct {
 	// Product/Material globs
 	ProductIncludeGlob string
 	ProductExcludeGlob string
-
-	// Attestor exports
-	AttestorSBOMExport bool
-	AttestorSLSAExport bool
-
-	// Builder
-	BuilderManifest string
-	BuilderPreset   string
 }
 
 // Validate checks that the configuration is minimally valid.

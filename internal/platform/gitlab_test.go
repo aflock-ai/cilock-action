@@ -192,21 +192,36 @@ func TestParseGitLab_AllSignerFields(t *testing.T) {
 	t.Setenv("CILOCK_COMMAND", "echo hi")
 	t.Setenv("CILOCK_KEY", "/path/to/key.pem")
 	t.Setenv("CILOCK_CERTIFICATE", "/path/to/cert.pem")
-	t.Setenv("CILOCK_KMS_REF", "awskms:///alias/my-key")
-	t.Setenv("CILOCK_KMS_AWS_PROFILE", "prod")
-	t.Setenv("CILOCK_KMS_GCP_CREDENTIALS_FILE", "/path/to/creds.json")
-	t.Setenv("CILOCK_VAULT_URL", "https://vault.example.com")
-	t.Setenv("CILOCK_VAULT_TOKEN", "s.abc123")
 
 	cfg, err := ParseGitLab()
 	require.NoError(t, err)
 	assert.Equal(t, "/path/to/key.pem", cfg.KeyPath)
 	assert.Equal(t, "/path/to/cert.pem", cfg.CertificatePath)
-	assert.Equal(t, "awskms:///alias/my-key", cfg.KMSRef)
-	assert.Equal(t, "prod", cfg.KMSAWSProfile)
-	assert.Equal(t, "/path/to/creds.json", cfg.KMSGCPCredsFile)
-	assert.Equal(t, "https://vault.example.com", cfg.VaultURL)
-	assert.Equal(t, "s.abc123", cfg.VaultToken)
+}
+
+// The GitLab half of TestParseGitHub_UnappliedInputsAreRefusedNotDropped:
+// the template's KMS and Vault variables reached no signer.
+func TestParseGitLab_UnappliedSignerInputsAreRefusedNotDropped(t *testing.T) {
+	for _, tc := range []struct{ env, value string }{
+		{"CILOCK_KMS_REF", "awskms:///alias/SECRETKEY"},
+		{"CILOCK_KMS_AWS_PROFILE", "SECRETPROFILE"},
+		{"CILOCK_KMS_GCP_CREDENTIALS_FILE", "/SECRET/creds.json"},
+		{"CILOCK_VAULT_URL", "https://SECRET.vault.example"},
+		{"CILOCK_VAULT_TOKEN", "s.SECRET"},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearAllGitLabInputs(t)
+			t.Setenv("CILOCK_STEP", "test")
+			t.Setenv("CILOCK_COMMAND", "echo hi")
+			t.Setenv(tc.env, tc.value)
+
+			cfg, err := ParseGitLab()
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), tc.env+" is not supported")
+			assert.NotContains(t, err.Error(), tc.value)
+		})
+	}
 }
 
 // #12367, the GitLab half: CILOCK_ARGS is refused rather than dropped, and the

@@ -34,7 +34,7 @@ inputs:
   version:
     description: "cilock-action version (default: matches action tag)"
   cilock-binary-url:
-    description: "Custom URL for pre-built cilock binary"
+    description: "URL of a pre-built cilock-action binary (not the cilock CLI); the shim runs it with no arguments and it reads INPUT_* itself. You own its integrity: no checksum is checked"
   cilock-args:
     description: "Not supported: the Action runs CI/lock in process and applies no raw flags, so any value is refused. Use the matching input (for example product-include-glob), or the cilock CLI."
 
@@ -131,19 +131,19 @@ inputs:
   intermediates:
     description: "Comma-separated paths to intermediate certificates"
 
-  # === KMS ===
+  # === KMS / Vault: declared so a value reaches the binary and is refused ===
+  # Removing them would let GitHub drop a value with only a warning, the silent
+  # drop the refusal exists to stop.
   kms-aws-profile:
-    description: "AWS profile for KMS signing"
+    description: "Not supported: refused. The Action signs with Fulcio or a key file only; use the cilock CLI for KMS"
   kms-gcp-credentials-file:
-    description: "GCP credentials file for KMS signing"
+    description: "Not supported: refused. The Action signs with Fulcio or a key file only; use the cilock CLI for KMS"
   kms-ref:
-    description: "KMS key reference URI"
-
-  # === Vault ===
+    description: "Not supported: refused. The Action signs with Fulcio or a key file only; use the cilock CLI for KMS"
   vault-url:
-    description: "HashiCorp Vault URL"
+    description: "Not supported: refused. The Action has no Vault signer; use the cilock CLI"
   vault-token:
-    description: "HashiCorp Vault token"
+    description: "Not supported: refused. The Action has no Vault signer; use the cilock CLI"
 
   # === Timestamps ===
   timestamp-servers:
@@ -163,19 +163,17 @@ inputs:
   product-exclude-glob:
     description: "Glob for product file exclusion"
 
-  # === Attestor exports ===
+  # === Attestor exports / builder: declared so a value is refused, not dropped ===
   attestor-sbom-export:
-    description: "Export SBOM as separate attestation"
+    description: "Not supported: true is refused. The Action has no separate SBOM export"
     default: "false"
   attestor-slsa-export:
-    description: "Export SLSA provenance as separate attestation"
+    description: "Not supported: true is refused. The Action has no separate SLSA export"
     default: "false"
-
-  # === Builder ===
   builder-manifest:
-    description: "Path to rookery-builder manifest for custom binary"
+    description: "Not supported: refused. The Action builds no binary; build one with rookery-builder and pass cilock-binary-url"
   builder-preset:
-    description: "Builder preset (minimal, cicd, all)"
+    description: "Not supported: refused. The Action builds no binary; build one with rookery-builder and pass cilock-binary-url"
 
 outputs:
   git_oid:
