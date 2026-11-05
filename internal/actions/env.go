@@ -15,28 +15,76 @@
 package actions
 
 import (
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 )
 
 // BuildActionEnv creates the environment variable slice for running an action.
-// It includes: current process env, INPUT_* from action defaults + user overrides,
-// GITHUB_ACTION_PATH, and any additional env vars.
-func BuildActionEnv(meta *ActionMetadata, actionDir string, userInputs, extraEnv map[string]string) []string {
-	env := os.Environ()
+// It includes: current process env minus its INPUT_* (cilock-action's own
+// inputs), INPUT_* from action defaults + user overrides, GITHUB_ACTION_PATH,
+// and any additional env vars.
+func BuildActionEnv(meta *ActionMetadata, actionDir string, userInputs, extraEnv map[string]string) ([]string, error) {
+	env, _, _, err := buildActionEnv(meta, actionDir, userInputs, extraEnv, func(e []string) []string { return e })
+	return env, err
+}
 
-	// Set INPUT_* variables from action defaults
-	for name, input := range meta.Inputs {
-		envKey := "INPUT_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-		if input.Default != "" {
-			env = setEnvVar(env, envKey, input.Default)
+// buildActionEnv is BuildActionEnv plus the expression context the action's
+// own ${{ }} expressions are evaluated in. Every value the runner would
+// evaluate (input defaults, runs.env) is evaluated here, or refused. The env
+// context and the supplied inputs pass through scrub before anything is
+// evaluated or laid over them, so neither an expression nor a runs.env
+// override can carry a credential the action is denied. withheld is the
+// values scrub removed.
+func buildActionEnv(meta *ActionMetadata, actionDir string, userInputs, extraEnv map[string]string, scrub func([]string) []string) (_ []string, _ exprContext, withheld map[string]bool, _ error) {
+	var env []string
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "INPUT_") {
+			env = append(env, e)
 		}
 	}
 
-	// Override with user-provided inputs
+	// The env context is the job's env with action-env over it.
+	ec := exprContext{inputs: map[string]string{}, env: slices.Clone(env), actionPath: actionDir}
+	for k, v := range extraEnv {
+		ec.env = setEnvVar(ec.env, k, v)
+	}
+
+	// Scrub the env context and the supplied inputs (as the INPUT_ exports
+	// they become) together, first. A value removed anywhere is withheld
+	// everywhere: from the env context and from inputs.
+	probe := slices.Clone(ec.env)
 	for name, value := range userInputs {
-		envKey := "INPUT_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
-		env = setEnvVar(env, envKey, value)
+		probe = append(probe, inputEnvKey(name)+"="+value)
+	}
+	kept := scrub(probe)
+	withheld = withheldValues(probe, kept)
+	ec.env = slices.DeleteFunc(kept, func(e string) bool {
+		_, v, _ := strings.Cut(e, "=")
+		return strings.HasPrefix(e, "INPUT_") || withheld[v]
+	})
+
+	// Inputs: action-inputs over action.yml defaults. A default is an
+	// expression in the caller's context (no inputs), evaluated only when
+	// it is the value used.
+	for name, value := range userInputs {
+		if !withheld[value] {
+			ec.inputs[strings.ToLower(name)] = value
+		}
+	}
+	for name, input := range meta.Inputs {
+		if _, given := ec.inputs[strings.ToLower(name)]; given || input.Default == "" {
+			continue
+		}
+		v, err := exprContext{env: ec.env, actionPath: actionDir}.substitute(input.Default)
+		if err != nil {
+			return nil, exprContext{}, nil, fmt.Errorf("default of input %q: %w; set it in action-inputs", name, err)
+		}
+		ec.inputs[strings.ToLower(name)] = v
+	}
+	for name, value := range ec.inputs {
+		env = setEnvVar(env, inputEnvKey(name), value)
 	}
 
 	// Set GITHUB_ACTION_PATH
@@ -45,10 +93,12 @@ func BuildActionEnv(meta *ActionMetadata, actionDir string, userInputs, extraEnv
 	}
 
 	// Set any additional env vars from action.yml runs.env
-	if meta.Runs.Env != nil {
-		for k, v := range meta.Runs.Env {
-			env = setEnvVar(env, k, v)
+	for k, v := range meta.Runs.Env {
+		v, err := ec.substitute(v)
+		if err != nil {
+			return nil, exprContext{}, nil, fmt.Errorf("runs.env %s: %w", k, err)
 		}
+		env = setEnvVar(env, k, v)
 	}
 
 	// Set extra env vars from user
@@ -56,7 +106,15 @@ func BuildActionEnv(meta *ActionMetadata, actionDir string, userInputs, extraEnv
 		env = setEnvVar(env, k, v)
 	}
 
-	return env
+	ec.env = env
+	return env, ec, withheld, nil
+}
+
+// inputEnvKey is the variable the runner, and @actions/core getInput, use
+// for an input: INPUT_ + name with spaces as underscores, upper-cased.
+// Hyphens stay: fetch-depth is INPUT_FETCH-DEPTH.
+func inputEnvKey(name string) string {
+	return "INPUT_" + strings.ToUpper(strings.ReplaceAll(name, " ", "_"))
 }
 
 // setEnvVar sets or replaces an environment variable in the env slice.

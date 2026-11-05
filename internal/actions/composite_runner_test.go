@@ -16,72 +16,72 @@ import (
 )
 
 func TestEvaluateSimpleCondition_Always(t *testing.T) {
-	result, warning := evaluateSimpleCondition("always()")
+	result, warning := evaluateSimpleCondition("always()", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_Success(t *testing.T) {
-	result, warning := evaluateSimpleCondition("success()")
+	result, warning := evaluateSimpleCondition("success()", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_Failure(t *testing.T) {
-	result, warning := evaluateSimpleCondition("failure()")
+	result, warning := evaluateSimpleCondition("failure()", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_True(t *testing.T) {
-	result, warning := evaluateSimpleCondition("true")
+	result, warning := evaluateSimpleCondition("true", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_False(t *testing.T) {
-	result, warning := evaluateSimpleCondition("false")
+	result, warning := evaluateSimpleCondition("false", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_CaseInsensitive(t *testing.T) {
-	result, warning := evaluateSimpleCondition("TRUE")
+	result, warning := evaluateSimpleCondition("TRUE", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("True")
+	result, warning = evaluateSimpleCondition("True", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("FALSE")
+	result, warning = evaluateSimpleCondition("FALSE", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("False")
+	result, warning = evaluateSimpleCondition("False", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("Always()")
+	result, warning = evaluateSimpleCondition("Always()", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("ALWAYS()")
+	result, warning = evaluateSimpleCondition("ALWAYS()", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("Success()")
+	result, warning = evaluateSimpleCondition("Success()", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("Failure()")
+	result, warning = evaluateSimpleCondition("Failure()", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_EnvVar(t *testing.T) {
 	t.Setenv("CILOCK_TEST_COND_VAR", "notempty")
-	result, warning := evaluateSimpleCondition("env.CILOCK_TEST_COND_VAR")
+	result, warning := evaluateSimpleCondition("env.CILOCK_TEST_COND_VAR", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 }
@@ -89,29 +89,29 @@ func TestEvaluateSimpleCondition_EnvVar(t *testing.T) {
 func TestEvaluateSimpleCondition_EnvVarMissing(t *testing.T) {
 	// Ensure the variable doesn't exist
 	os.Unsetenv("CILOCK_TEST_COND_MISSING") //nolint:errcheck
-	result, warning := evaluateSimpleCondition("env.CILOCK_TEST_COND_MISSING")
+	result, warning := evaluateSimpleCondition("env.CILOCK_TEST_COND_MISSING", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_Default(t *testing.T) {
 	// Unknown expressions without comparison operators default to false with warning
-	result, warning := evaluateSimpleCondition("some_unknown_expression")
+	result, warning := evaluateSimpleCondition("some_unknown_expression", testExprContext(nil))
 	assert.False(t, result)
 	assert.Contains(t, warning, "unrecognized condition")
 
-	// github.* comparisons emit a warning since the context is unsupported
-	result, warning = evaluateSimpleCondition("${{ github.event_name == 'push' }}")
-	assert.False(t, result, "github.* context is not resolved, so comparison fails")
+	// github.event.* comparisons emit a warning since the payload is not read
+	result, warning = evaluateSimpleCondition("${{ github.event.pull_request.draft == 'true' }}", testExprContext(nil))
+	assert.False(t, result, "github.event.* is not resolved, so comparison fails")
 	assert.Contains(t, warning, "unsupported context reference")
 }
 
 func TestEvaluateSimpleCondition_Whitespace(t *testing.T) {
-	result, warning := evaluateSimpleCondition("  always()  ")
+	result, warning := evaluateSimpleCondition("  always()  ", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("  false  ")
+	result, warning = evaluateSimpleCondition("  false  ", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 }
@@ -298,7 +298,7 @@ func TestRunCompositeRun_WorkingDirectory(t *testing.T) {
 		WorkingDirectory: subDir,
 	}
 
-	env := BuildActionEnv(&ActionMetadata{}, tmpDir, nil, nil)
+	env := mustBuildEnv(t, &ActionMetadata{}, tmpDir, nil, nil)
 	err := r.runCompositeRun(context.Background(), step, env)
 	require.NoError(t, err)
 
@@ -388,8 +388,10 @@ func TestRunComposite_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
+	start := time.Now()
 	err := r.runComposite(ctx, meta, t.TempDir())
 	require.Error(t, err)
+	assert.Less(t, time.Since(start), 10*time.Second, "cancellation waited for the step's orphaned children")
 }
 
 func TestRunCompositeRun_PythonShell(t *testing.T) {
@@ -480,58 +482,58 @@ func TestEvaluateSimpleCondition_EnvVarWithQuotes(t *testing.T) {
 
 	// The trimming logic in evaluateSimpleCondition strips trailing quotes, braces, etc.
 	// Test that env.VAR_NAME with trailing }} or quotes is handled correctly.
-	result, warning := evaluateSimpleCondition("env.CILOCK_QUOTED_VAR")
+	result, warning := evaluateSimpleCondition("env.CILOCK_QUOTED_VAR", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("env.CILOCK_QUOTED_VAR }}")
+	result, warning = evaluateSimpleCondition("env.CILOCK_QUOTED_VAR }}", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("env.CILOCK_QUOTED_VAR\"")
+	result, warning = evaluateSimpleCondition("env.CILOCK_QUOTED_VAR\"", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("env.CILOCK_QUOTED_VAR'")
+	result, warning = evaluateSimpleCondition("env.CILOCK_QUOTED_VAR'", testExprContext(nil))
 	assert.True(t, result)
 	assert.Empty(t, warning)
 
 	// Unset variable with trailing noise should still be false
 	os.Unsetenv("CILOCK_NONEXISTENT_VAR") //nolint:errcheck
-	result, warning = evaluateSimpleCondition("env.CILOCK_NONEXISTENT_VAR }}")
+	result, warning = evaluateSimpleCondition("env.CILOCK_NONEXISTENT_VAR }}", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("env.CILOCK_NONEXISTENT_VAR\"")
+	result, warning = evaluateSimpleCondition("env.CILOCK_NONEXISTENT_VAR\"", testExprContext(nil))
 	assert.False(t, result)
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_UnrecognizedReturnsWarning(t *testing.T) {
 	// Expressions without comparison operators still produce warnings
-	result, warning := evaluateSimpleCondition("${{ github.actor }}")
+	result, warning := evaluateSimpleCondition("${{ github.actor }}", testExprContext(nil))
 	assert.False(t, result, "unrecognized expressions should be false")
 	assert.Contains(t, warning, "unrecognized condition")
 }
 
 func TestEvaluateSimpleCondition_InputsComparison(t *testing.T) {
-	// inputs.X == 'value' resolves via INPUT_X env var
-	t.Setenv("INPUT_SKIP-SETUP-TRIVY", "false")
-	result, warning := evaluateSimpleCondition("${{ inputs.skip-setup-trivy == 'false' }}")
+	// inputs.X == 'value' resolves from the action's inputs
+	ec := testExprContext(map[string]string{"skip-setup-trivy": "false"})
+	result, warning := evaluateSimpleCondition("${{ inputs.skip-setup-trivy == 'false' }}", ec)
 	assert.True(t, result, "should match when input value equals comparison value")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ inputs.skip-setup-trivy == 'true' }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.skip-setup-trivy == 'true' }}", ec)
 	assert.False(t, result, "should not match when values differ")
 	assert.Empty(t, warning)
 
 	// != operator
-	result, warning = evaluateSimpleCondition("${{ inputs.skip-setup-trivy != 'true' }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.skip-setup-trivy != 'true' }}", ec)
 	assert.True(t, result, "!= should return true when values differ")
 	assert.Empty(t, warning)
 
 	// Unset input defaults to empty string
-	result, warning = evaluateSimpleCondition("${{ inputs.nonexistent == '' }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.nonexistent == '' }}", ec)
 	assert.True(t, result, "unset inputs should equal empty string")
 	assert.Empty(t, warning)
 }
@@ -539,37 +541,42 @@ func TestEvaluateSimpleCondition_InputsComparison(t *testing.T) {
 func TestEvaluateSimpleCondition_EnvComparison(t *testing.T) {
 	// env.X == 'value' should use the comparison path, not the bare existence check
 	t.Setenv("MY_VAR", "true")
-	result, warning := evaluateSimpleCondition("${{ env.MY_VAR == 'true' }}")
+	result, warning := evaluateSimpleCondition("${{ env.MY_VAR == 'true' }}", testExprContext(nil))
 	assert.True(t, result, "env comparison should match when values are equal")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ env.MY_VAR == 'false' }}")
+	result, warning = evaluateSimpleCondition("${{ env.MY_VAR == 'false' }}", testExprContext(nil))
 	assert.False(t, result, "env comparison should not match when values differ")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ env.MY_VAR != 'false' }}")
+	result, warning = evaluateSimpleCondition("${{ env.MY_VAR != 'false' }}", testExprContext(nil))
 	assert.True(t, result, "env != should return true when values differ")
 	assert.Empty(t, warning)
 
 	// Unset env var comparison — t.Setenv ensures cleanup after test
 	t.Setenv("CILOCK_UNSET_VAR", "")
-	result, warning = evaluateSimpleCondition("${{ env.CILOCK_UNSET_VAR == '' }}")
+	result, warning = evaluateSimpleCondition("${{ env.CILOCK_UNSET_VAR == '' }}", testExprContext(nil))
 	assert.True(t, result, "unset env vars should equal empty string")
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_GithubContextWarning(t *testing.T) {
-	// github.* comparisons should emit a warning since the context is unsupported
-	result, warning := evaluateSimpleCondition("${{ github.actor == 'admin' }}")
-	assert.False(t, result, "github.* is unsupported so comparison is meaningless")
+	// github.event.* comparisons should emit a warning since the payload is not read
+	result, warning := evaluateSimpleCondition("${{ github.event.sender.login == 'admin' }}", testExprContext(nil))
+	assert.False(t, result, "github.event.* is unsupported so comparison is meaningless")
 	assert.Contains(t, warning, "unsupported context reference")
-	assert.Contains(t, warning, "only inputs.*, env.*, and string literals are supported")
+
+	// github.* fields the runner exports as GITHUB_* resolve
+	t.Setenv("GITHUB_ACTOR", "admin")
+	result, warning = evaluateSimpleCondition("${{ github.actor == 'Admin' }}", testExprContext(nil))
+	assert.True(t, result, "github.actor read from GITHUB_ACTOR, compared ignoring case as GitHub does")
+	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_InputsCachePattern(t *testing.T) {
 	// This is the exact pattern from trivy-action that was failing
-	t.Setenv("INPUT_CACHE", "true")
-	result, warning := evaluateSimpleCondition("${{ inputs.cache == 'true' }}")
+	ec := testExprContext(map[string]string{"cache": "true"})
+	result, warning := evaluateSimpleCondition("${{ inputs.cache == 'true' }}", ec)
 	assert.True(t, result)
 	assert.Empty(t, warning)
 }
@@ -577,49 +584,49 @@ func TestEvaluateSimpleCondition_InputsCachePattern(t *testing.T) {
 func TestEvaluateSimpleCondition_BooleanLiteralComparison(t *testing.T) {
 	// inputs.enabled == true — bare boolean literal on RHS must not be treated
 	// as an unsupported context ref
-	t.Setenv("INPUT_ENABLED", "true")
-	result, warning := evaluateSimpleCondition("${{ inputs.enabled == true }}")
+	ec := testExprContext(map[string]string{"enabled": "true", "mixed": "true"})
+	result, warning := evaluateSimpleCondition("${{ inputs.enabled == true }}", ec)
 	assert.True(t, result, "bare true literal should resolve and match")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ inputs.enabled == false }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.enabled == false }}", ec)
 	assert.False(t, result, "bare false literal should resolve and not match 'true'")
 	assert.Empty(t, warning)
 
 	// != with boolean literal
-	result, warning = evaluateSimpleCondition("${{ inputs.enabled != false }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.enabled != false }}", ec)
 	assert.True(t, result, "!= false should be true when input is 'true'")
 	assert.Empty(t, warning)
 
 	// env.FLAG != false
 	t.Setenv("FLAG", "true")
-	result, warning = evaluateSimpleCondition("${{ env.FLAG != false }}")
+	ec = testExprContext(map[string]string{"enabled": "true", "mixed": "true"})
+	result, warning = evaluateSimpleCondition("${{ env.FLAG != false }}", ec)
 	assert.True(t, result, "env.FLAG='true' != false should be true")
 	assert.Empty(t, warning)
 
 	// Case-insensitive boolean: TRUE, True, False
-	t.Setenv("INPUT_MIXED", "true")
-	result, warning = evaluateSimpleCondition("${{ inputs.mixed == TRUE }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.mixed == TRUE }}", ec)
 	assert.True(t, result, "TRUE should normalize to 'true'")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ inputs.mixed == True }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.mixed == True }}", ec)
 	assert.True(t, result, "True should normalize to 'true'")
 	assert.Empty(t, warning)
 }
 
 func TestEvaluateSimpleCondition_NumericLiteralComparison(t *testing.T) {
 	// Numeric literals on RHS should not be marked unsupported
-	t.Setenv("INPUT_RETRIES", "3")
-	result, warning := evaluateSimpleCondition("${{ inputs.retries == 3 }}")
+	ec := testExprContext(map[string]string{"retries": "3"})
+	result, warning := evaluateSimpleCondition("${{ inputs.retries == 3 }}", ec)
 	assert.True(t, result, "numeric literal 3 should match input '3'")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ inputs.retries != 0 }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.retries != 0 }}", ec)
 	assert.True(t, result, "numeric literal 0 should not match input '3'")
 	assert.Empty(t, warning)
 
-	result, warning = evaluateSimpleCondition("${{ inputs.retries == 5 }}")
+	result, warning = evaluateSimpleCondition("${{ inputs.retries == 5 }}", ec)
 	assert.False(t, result, "numeric literal 5 should not match input '3'")
 	assert.Empty(t, warning)
 }
@@ -805,7 +812,7 @@ func TestRunCompositeRun_ShShell(t *testing.T) {
 		Run:   "echo from-sh-direct",
 		Shell: "sh",
 	}
-	env := BuildActionEnv(&ActionMetadata{}, "", nil, nil)
+	env := mustBuildEnv(t, &ActionMetadata{}, "", nil, nil)
 	err := r.runCompositeRun(context.Background(), step, env)
 	require.NoError(t, err)
 	assert.Contains(t, stdout.String(), "from-sh-direct")
@@ -830,7 +837,7 @@ func TestRunCompositeRun_CustomShellFallback(t *testing.T) {
 		Run:   "echo custom-shell-output",
 		Shell: "bash --noprofile --norc -eo pipefail {0}",
 	}
-	env := BuildActionEnv(&ActionMetadata{}, "", nil, nil)
+	env := mustBuildEnv(t, &ActionMetadata{}, "", nil, nil)
 	err := r.runCompositeRun(context.Background(), step, env)
 	require.NoError(t, err)
 	assert.Contains(t, stdout.String(), "custom-shell-output")
@@ -850,7 +857,7 @@ func TestRunCompositeRun_EnvMerging(t *testing.T) {
 	}
 
 	// Action-level env
-	env := BuildActionEnv(&ActionMetadata{}, "", nil, map[string]string{
+	env := mustBuildEnv(t, &ActionMetadata{}, "", nil, map[string]string{
 		"SHARED":      "from-action",
 		"ACTION_ONLY": "present",
 	})

@@ -28,7 +28,10 @@ func (r *Runner) runJavaScript(ctx context.Context, meta *ActionMetadata, action
 	}
 
 	entryPoint := filepath.Join(actionDir, meta.Runs.Main)
-	env := r.actionEnv(meta, actionDir)
+	env, _, err := r.actionEnv(meta, actionDir)
+	if err != nil {
+		return err
+	}
 
 	// Run pre step if defined
 	if meta.Runs.Pre != "" {

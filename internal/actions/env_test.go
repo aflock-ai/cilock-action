@@ -71,9 +71,9 @@ func TestBuildActionEnv_DefaultInputs(t *testing.T) {
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "/action/dir", nil, nil)
+	env := mustBuildEnv(t, meta, "/action/dir", nil, nil)
 
-	val, found := findEnvVar(env, "INPUT_FETCH_DEPTH")
+	val, found := findEnvVar(env, "INPUT_FETCH-DEPTH")
 	require.True(t, found)
 	assert.Equal(t, "1", val)
 
@@ -94,14 +94,14 @@ func TestBuildActionEnv_UserInputsOverrideDefaults(t *testing.T) {
 		"fetch-depth": "0",
 	}
 
-	env := BuildActionEnv(meta, "/action/dir", userInputs, nil)
+	env := mustBuildEnv(t, meta, "/action/dir", userInputs, nil)
 
-	val, found := findEnvVar(env, "INPUT_FETCH_DEPTH")
+	val, found := findEnvVar(env, "INPUT_FETCH-DEPTH")
 	require.True(t, found)
 	assert.Equal(t, "0", val, "user input should override default")
 }
 
-func TestBuildActionEnv_HyphenToUnderscore(t *testing.T) {
+func TestBuildActionEnv_HyphensKept(t *testing.T) {
 	meta := &ActionMetadata{
 		Inputs: map[string]ActionInput{
 			"my-input-name": {Default: "default"},
@@ -109,9 +109,9 @@ func TestBuildActionEnv_HyphenToUnderscore(t *testing.T) {
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "", nil, nil)
+	env := mustBuildEnv(t, meta, "", nil, nil)
 
-	val, found := findEnvVar(env, "INPUT_MY_INPUT_NAME")
+	val, found := findEnvVar(env, "INPUT_MY-INPUT-NAME")
 	require.True(t, found)
 	assert.Equal(t, "default", val)
 }
@@ -126,9 +126,9 @@ func TestBuildActionEnv_InputsUppercased(t *testing.T) {
 		"my-input": "value",
 	}
 
-	env := BuildActionEnv(meta, "", userInputs, nil)
+	env := mustBuildEnv(t, meta, "", userInputs, nil)
 
-	val, found := findEnvVar(env, "INPUT_MY_INPUT")
+	val, found := findEnvVar(env, "INPUT_MY-INPUT")
 	require.True(t, found)
 	assert.Equal(t, "value", val)
 }
@@ -138,7 +138,7 @@ func TestBuildActionEnv_GitHubActionPath(t *testing.T) {
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "/path/to/action", nil, nil)
+	env := mustBuildEnv(t, meta, "/path/to/action", nil, nil)
 
 	val, found := findEnvVar(env, "GITHUB_ACTION_PATH")
 	require.True(t, found)
@@ -150,7 +150,7 @@ func TestBuildActionEnv_NoActionPathWhenEmpty(t *testing.T) {
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "", nil, nil)
+	env := mustBuildEnv(t, meta, "", nil, nil)
 
 	_, found := findEnvVar(env, "GITHUB_ACTION_PATH")
 	// If the original process env doesn't have it, it should not be set
@@ -170,7 +170,7 @@ func TestBuildActionEnv_RunsEnv(t *testing.T) {
 		},
 	}
 
-	env := BuildActionEnv(meta, "", nil, nil)
+	env := mustBuildEnv(t, meta, "", nil, nil)
 
 	val, found := findEnvVar(env, "SPECIAL_VAR")
 	require.True(t, found)
@@ -187,7 +187,7 @@ func TestBuildActionEnv_ExtraEnv(t *testing.T) {
 		"ANOTHER_VAR": "another-value",
 	}
 
-	env := BuildActionEnv(meta, "", nil, extraEnv)
+	env := mustBuildEnv(t, meta, "", nil, extraEnv)
 
 	val, found := findEnvVar(env, "CUSTOM_VAR")
 	require.True(t, found)
@@ -207,26 +207,26 @@ func TestBuildActionEnv_SkipsInputsWithNoDefault(t *testing.T) {
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "", nil, nil)
+	env := mustBuildEnv(t, meta, "", nil, nil)
 
-	// required-input has no default, so INPUT_REQUIRED_INPUT should not
+	// required-input has no default, so INPUT_REQUIRED-INPUT should not
 	// be set by the defaults loop (it might exist from process env though).
 	// optional-input with a default should be set.
-	val, found := findEnvVar(env, "INPUT_OPTIONAL_INPUT")
+	val, found := findEnvVar(env, "INPUT_OPTIONAL-INPUT")
 	require.True(t, found)
 	assert.Equal(t, "opt", val)
 }
 
 func TestBuildActionEnv_IncludesProcessEnv(t *testing.T) {
-	// BuildActionEnv starts with os.Environ(), so it should include
-	// process environment variables.
+	// BuildActionEnv starts with os.Environ() (minus INPUT_*), so it should
+	// include process environment variables.
 	t.Setenv("CILOCK_TEST_MARKER", "present")
 
 	meta := &ActionMetadata{
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "", nil, nil)
+	env := mustBuildEnv(t, meta, "", nil, nil)
 
 	val, found := findEnvVar(env, "CILOCK_TEST_MARKER")
 	require.True(t, found)
@@ -248,7 +248,7 @@ func TestBuildActionEnv_ExtraEnvOverridesRunsEnv(t *testing.T) {
 		"SHARED_VAR": "from-extra",
 	}
 
-	env := BuildActionEnv(meta, "", nil, extraEnv)
+	env := mustBuildEnv(t, meta, "", nil, extraEnv)
 
 	val, found := findEnvVar(env, "SHARED_VAR")
 	require.True(t, found)
@@ -261,6 +261,13 @@ func TestBuildActionEnv_NilMaps(t *testing.T) {
 		Runs: ActionRuns{Using: "node20"},
 	}
 
-	env := BuildActionEnv(meta, "/dir", nil, nil)
+	env := mustBuildEnv(t, meta, "/dir", nil, nil)
 	require.NotEmpty(t, env)
+}
+
+func mustBuildEnv(t *testing.T, meta *ActionMetadata, dir string, userInputs, extraEnv map[string]string) []string {
+	t.Helper()
+	env, err := BuildActionEnv(meta, dir, userInputs, extraEnv)
+	require.NoError(t, err)
+	return env
 }

@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ type StepRecord struct {
 	Shell            string
 	WorkingDirectory string
 	SHA256           string // hex digest of the bytes handed to the interpreter
-	Script           string // those bytes, under content capture only
+	Script           string // the declared script, before ${{ }} substitution, under content capture only; the same bytes as SHA256 only for a step with no expressions and no shell prelude (pwsh, powershell)
 	ExitCode         int
 	Skipped          bool
 }
@@ -103,30 +104,36 @@ func (r *Runner) stepRecord(i int, p plannedStep, env []string) StepRecord {
 		Name:             r.Recorder.scrub(p.name, env),
 		Action:           r.Recorder.scrub(r.actionRef, env),
 		Shell:            r.Recorder.scrub(effectiveShell(p.step.Shell), env),
-		WorkingDirectory: r.Recorder.scrub(p.step.WorkingDirectory, env),
+		WorkingDirectory: r.Recorder.scrub(p.declared.WorkingDirectory, env),
 	}
 }
 
 type plannedStep struct {
-	step CompositeStep
-	name string
-	run  bool
+	step     CompositeStep // as it runs: ${{ }} substituted
+	declared CompositeStep // as action.yml declares it; what the record carries
+	name     string
+	run      bool
 }
 
 // runComposite executes a composite GitHub Action by running its steps sequentially.
 func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionDir string) error {
-	env := r.actionEnv(meta, actionDir)
+	env, ec, err := r.actionEnv(meta, actionDir)
+	if err != nil {
+		return err
+	}
 
-	// Decide every step's if: first. Conditions read only the process
-	// environment, which no step can change, so deciding up front is the same
-	// decision the loop would make, and it lets the guard see every body that
-	// will run before the first one does.
+	// Decide every step's if: and evaluate the ${{ }} expressions of every
+	// step that will run, first. Both read only the action's inputs and env,
+	// which no step can change, so deciding up front is the same decision
+	// the loop would make; it refuses an expression it cannot evaluate
+	// before anything runs, and lets the guard see every body that will run
+	// before the first one does.
 	plan := make([]plannedStep, len(meta.Runs.Steps))
 	for i, step := range meta.Runs.Steps {
 		shouldRun := true
 		if step.If != "" {
 			var warning string
-			shouldRun, warning = evaluateSimpleCondition(step.If)
+			shouldRun, warning = evaluateSimpleCondition(step.If, ec)
 			if warning != "" {
 				fmt.Fprintf(r.Stderr, "::warning::cilock-action: %s\n", warning)
 			}
@@ -135,7 +142,13 @@ func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionD
 		if name == "" {
 			name = fmt.Sprintf("step-%d", i+1)
 		}
-		plan[i] = plannedStep{step: step, name: name, run: shouldRun}
+		declared := step
+		if shouldRun {
+			if step, err = substituteStep(step, ec); err != nil {
+				return fmt.Errorf("step %q: %w", name, err)
+			}
+		}
+		plan[i] = plannedStep{step: step, declared: declared, name: name, run: shouldRun}
 	}
 
 	// The guard sees cilock's whole environment, not only the action's: the CI
@@ -147,7 +160,8 @@ func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionD
 			if !p.run || p.step.Uses != "" || p.step.Run == "" {
 				continue
 			}
-			if err := r.Recorder.Guard(p.name, p.step.Run, mergeStepEnv(guardEnv, p.step.Env)); err != nil {
+			// The guard vets what will be embedded: the declared script.
+			if err := r.Recorder.Guard(p.name, p.declared.Run, mergeStepEnv(guardEnv, p.step.Env)); err != nil {
 				return err
 			}
 		}
@@ -171,9 +185,10 @@ func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionD
 		if step.Uses != "" {
 			err = r.runCompositeUses(ctx, step)
 		} else if isRun {
-			// One byte slice is digested, embedded and handed to the shell,
-			// so all three describe the same bytes.
-			body := []byte(step.Run)
+			// One byte slice is digested and handed to the shell. The record
+			// embeds the declared script, never these bytes: substitution may
+			// have put a secret (${{ github.token }}, a secret input) in them.
+			body := scriptContents(step.Shell, step.Run)
 			var code int
 			code, err = r.execRunStep(ctx, step, body, env)
 			rec := r.stepRecord(i, p, mergeStepEnv(guardEnv, step.Env))
@@ -182,7 +197,7 @@ func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionD
 				sum := sha256.Sum256(body)
 				rec.SHA256 = hex.EncodeToString(sum[:])
 				if r.Recorder.embedsBodies() {
-					rec.Script = string(body)
+					rec.Script = p.declared.Run
 				}
 			}
 			r.Recorder.record(rec)
@@ -196,6 +211,59 @@ func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionD
 	}
 
 	return nil
+}
+
+// substituteStep returns step with the ${{ }} expressions in its env, run,
+// working-directory and with evaluated, as the runner does before the step
+// starts. Its env is evaluated first and is in the env context of the rest.
+//
+// Substitution into run: is textual, exactly as GitHub's runner does it, so an
+// input value holding $(...) is shell inside that step. That is deliberate,
+// and TestRunComposite_SubstitutionIsTextualLikeGitHub is its specification:
+//   - the values come from action-inputs, a with: value in the wrapping
+//     workflow's own YAML, so whoever sets them already controls arbitrary
+//     run: steps in that job; untrusted text only arrives if that author
+//     writes it in (${{ github.event.* }}), the hazard GitHub documents for
+//     native with: -> ${{ inputs.x }};
+//   - the step runs after the CI credential scrub (actionEnv), so an injected
+//     command holds less than it would under the native runner;
+//   - the step record carries the declared script (and working-directory),
+//     never the substituted text, which may hold a secret; the executed
+//     bytes, an injection included, are bound by the record's digest.
+//
+// Escaping here instead would need per-shell quoting rules and would break
+// composite actions that quote ${{ inputs.x }} themselves.
+func substituteStep(step CompositeStep, ec exprContext) (CompositeStep, error) {
+	var err error
+	if step.Env, err = substituteMap(step.Env, ec, "env"); err != nil {
+		return step, err
+	}
+	ec.env = mergeStepEnv(ec.env, step.Env)
+	if step.Run, err = ec.substitute(step.Run); err != nil {
+		return step, fmt.Errorf("run: %w", err)
+	}
+	if step.WorkingDirectory, err = ec.substitute(step.WorkingDirectory); err != nil {
+		return step, fmt.Errorf("working-directory: %w", err)
+	}
+	if step.With, err = substituteMap(step.With, ec, "with"); err != nil {
+		return step, err
+	}
+	return step, nil
+}
+
+func substituteMap(m map[string]string, ec exprContext, field string) (map[string]string, error) {
+	if m == nil {
+		return nil, nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		sv, err := ec.substitute(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s.%s: %w", field, k, err)
+		}
+		out[k] = sv
+	}
+	return out, nil
 }
 
 // mergeStepEnv overlays a step's env: on a copy of the action env.
@@ -238,33 +306,18 @@ func (r *Runner) runCompositeUses(ctx context.Context, step CompositeStep) error
 
 // runCompositeRun handles a composite step that runs a shell command.
 func (r *Runner) runCompositeRun(ctx context.Context, step CompositeStep, env []string) error {
-	_, err := r.execRunStep(ctx, step, []byte(step.Run), env)
+	_, err := r.execRunStep(ctx, step, scriptContents(step.Shell, step.Run), env)
 	return err
 }
 
 // execRunStep hands body to the step's shell and returns the exit code: the
 // process's status, or -1 when it did not start or was killed by a signal.
 func (r *Runner) execRunStep(ctx context.Context, step CompositeStep, body []byte, env []string) (int, error) {
-	var argv []string
-	switch shell := effectiveShell(step.Shell); shell {
-	case "bash":
-		argv = []string{"bash", "-e", "-c", string(body)}
-	case "sh":
-		argv = []string{"sh", "-e", "-c", string(body)}
-	case "pwsh", "powershell":
-		argv = []string{"pwsh", "-Command", string(body)}
-	case "python":
-		argv = []string{"python", "-c", string(body)}
-	default:
-		// Custom shell template: the shell string is split on blanks and {0}
-		// replaced by a temp file holding body.
-		scriptPath, cleanup, err := customShellArgv(shell, body)
-		if err != nil {
-			return -1, err
-		}
-		defer cleanup()
-		argv = scriptPath
+	argv, cleanup, err := shellArgv(step.Shell, body)
+	if err != nil {
+		return -1, err
 	}
+	defer cleanup()
 
 	shellCmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // G204: runs the wrapped action's own declared shell
 	shellCmd.Env = mergeStepEnv(env, step.Env)
@@ -273,6 +326,11 @@ func (r *Runner) execRunStep(ctx context.Context, step CompositeStep, body []byt
 	}
 	shellCmd.Stdout = r.Stdout
 	shellCmd.Stderr = r.Stderr
+	// The shell runs a script file, so a cancelled step's children (a sleep,
+	// a deploy) would outlive a kill of the shell alone. Cancellation kills
+	// the step's whole process group. No WaitDelay: it would also fail a
+	// step that exited 0 leaving a background child holding its output.
+	killProcessGroupOnCancel(shellCmd)
 
 	if err := shellCmd.Run(); err != nil {
 		var exitErr *exec.ExitError
@@ -284,14 +342,51 @@ func (r *Runner) execRunStep(ctx context.Context, step CompositeStep, body []byt
 	return 0, nil
 }
 
-// customShellArgv writes body once to a 0600 temp file whose extension matches
-// the shell, and returns the shell's argv with every {0} replaced by that path.
-// The caller's digest is over the same body slice written here; the file is
-// never re-read.
-func customShellArgv(shell string, body []byte) ([]string, func(), error) {
-	fields := strings.Fields(shell)
-	if !strings.Contains(shell, "{0}") || len(fields) == 0 {
-		return nil, nil, fmt.Errorf("shell %q is not a supported shell and has no {0} placeholder for the script path", shell)
+// builtinShells are GitHub's commands for the shell keywords it knows
+// (jobs.<job_id>.steps[*].shell), {0} being the script file. A step with no
+// shell gets `bash -e {0}`; an explicit bash adds pipefail and skips the rc
+// files.
+var builtinShells = map[string][]string{
+	"":           {"bash", "-e", "{0}"},
+	"bash":       {"bash", "--noprofile", "--norc", "-eo", "pipefail", "{0}"},
+	"sh":         {"sh", "-e", "{0}"},
+	"pwsh":       {"pwsh", "-command", ". '{0}'"},
+	"powershell": {"powershell", "-command", ". '{0}'"},
+	"python":     {"python", "{0}"},
+}
+
+// scriptContents is the script file GitHub's runner writes for run under
+// shell (ScriptHandlerHelpers.FixUpScriptContents), keyed like it on the
+// shell's first word. pwsh and powershell get a prelude that makes a cmdlet
+// error stop the script and an epilogue that exits with the last native
+// command's code; without it a failing last line exits 0. cmd would get
+// "@echo off" but is not a supported shell here.
+func scriptContents(shell, run string) []byte {
+	nl := "\n"
+	if runtime.GOOS == "windows" {
+		nl = "\r\n"
+	}
+	program, _, _ := strings.Cut(shell, " ")
+	switch program {
+	case "pwsh", "powershell":
+		return []byte("$ErrorActionPreference = 'stop'" + nl + run + nl +
+			`if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }`)
+	}
+	return []byte(run)
+}
+
+// shellArgv writes body once to a 0600 temp file whose extension matches the
+// shell, and returns the shell's argv with every {0} replaced by that path:
+// GitHub's command for a known shell keyword, else the custom template split
+// on blanks. The caller's digest is over the same body slice written here;
+// the file is never re-read.
+func shellArgv(shell string, body []byte) ([]string, func(), error) {
+	fields, builtin := builtinShells[shell]
+	if !builtin {
+		fields = strings.Fields(shell)
+		if !strings.Contains(shell, "{0}") || len(fields) == 0 {
+			return nil, nil, fmt.Errorf("shell %q is not a supported shell and has no {0} placeholder for the script path", shell)
+		}
 	}
 
 	f, err := os.CreateTemp(os.Getenv("RUNNER_TEMP"), "cilock-step-*"+scriptExtension(fields[0]))
@@ -310,10 +405,11 @@ func customShellArgv(shell string, body []byte) ([]string, func(), error) {
 		return nil, nil, fmt.Errorf("write step script: %w", err)
 	}
 
+	argv := make([]string, len(fields))
 	for i, field := range fields {
-		fields[i] = strings.ReplaceAll(field, "{0}", path)
+		argv[i] = strings.ReplaceAll(field, "{0}", path)
 	}
-	return fields, cleanup, nil
+	return argv, cleanup, nil
 }
 
 // scriptExtension picks the temp script's extension from the shell program:
@@ -338,7 +434,7 @@ func scriptExtension(program string) string {
 // Returns (result, warning). Warning is non-empty if the expression couldn't be fully evaluated.
 // Supports: always(), success(), failure(), true/false, env.*, and
 // ${{ inputs.X == 'value' }} / ${{ inputs.X != 'value' }} expressions.
-func evaluateSimpleCondition(condition string) (bool, string) {
+func evaluateSimpleCondition(condition string, ec exprContext) (bool, string) {
 	condition = strings.TrimSpace(condition)
 
 	// Strip ${{ }} wrapper if present
@@ -374,21 +470,22 @@ func evaluateSimpleCondition(condition string) (bool, string) {
 				lhs := strings.TrimSpace(parts[0])
 				rhs := strings.TrimSpace(parts[1])
 
-				lhsVal, lhsUnsupported := resolveContextRef(lhs)
-				rhsVal, rhsUnsupported := resolveContextRef(rhs)
+				lhsVal, lhsUnsupported := resolveContextRef(lhs, ec)
+				rhsVal, rhsUnsupported := resolveContextRef(rhs, ec)
 
 				// Unsupported context refs (e.g. github.*) resolve to their raw
 				// string, making any comparison meaningless. Short-circuit to
 				// false so the step is safely skipped.
 				if lhsUnsupported || rhsUnsupported {
-					warning := fmt.Sprintf("condition %q uses unsupported context reference — step will be skipped (only inputs.*, env.*, and string literals are supported)", condition)
+					warning := fmt.Sprintf("condition %q uses unsupported context reference — step will be skipped (only inputs.*, env.*, github.*/runner.* fields the runner exports, and literals are supported)", condition)
 					return false, warning
 				}
 
+				// GitHub compares strings ignoring case.
 				if op == "==" {
-					return lhsVal == rhsVal, ""
+					return strings.EqualFold(lhsVal, rhsVal), ""
 				}
-				return lhsVal != rhsVal, ""
+				return !strings.EqualFold(lhsVal, rhsVal), ""
 			}
 		}
 	}
@@ -399,7 +496,7 @@ func evaluateSimpleCondition(condition string) (bool, string) {
 		if len(parts) == 2 {
 			varName := strings.TrimSpace(parts[1])
 			varName = strings.Trim(varName, "\"' })")
-			return os.Getenv(varName) != "", ""
+			return ec.getenv(varName) != "", ""
 		}
 	}
 
@@ -407,45 +504,14 @@ func evaluateSimpleCondition(condition string) (bool, string) {
 	return false, fmt.Sprintf("unrecognized condition %q — skipping step (only always(), success(), failure(), true, false, env.*, inputs.* comparisons are supported)", condition)
 }
 
-// resolveContextRef resolves a GitHub Actions context reference to its value.
-// Returns (resolved value, unsupported). unsupported is true when the ref uses
-// a context we cannot resolve (e.g. github.*), in which case the raw ref string
-// is returned as the value.
-// Supports: inputs.X (via INPUT_X env var), env.X, string literals ('value'), and booleans.
-func resolveContextRef(ref string) (string, bool) {
+// resolveContextRef resolves one operand of an expression: a string literal,
+// a boolean or number, or a context reference read from ec. unsupported is
+// true for a reference ec cannot evaluate, and the raw ref is returned.
+func resolveContextRef(ref string, ec exprContext) (string, bool) {
 	ref = strings.TrimSpace(ref)
 
-	// Strip quotes from string literals
-	if (strings.HasPrefix(ref, "'") && strings.HasSuffix(ref, "'")) ||
-		(strings.HasPrefix(ref, "\"") && strings.HasSuffix(ref, "\"")) {
-		return ref[1 : len(ref)-1], false
-	}
-
-	// inputs.X → INPUT_X env var (GitHub Actions converts input names to
-	// uppercase with hyphens preserved: "skip-setup-trivy" → INPUT_SKIP-SETUP-TRIVY)
-	if strings.HasPrefix(ref, "inputs.") {
-		inputName := strings.TrimPrefix(ref, "inputs.")
-		// Try both hyphenated (GitHub default) and underscored variants
-		envKey := "INPUT_" + strings.ToUpper(inputName)
-		if v := os.Getenv(envKey); v != "" {
-			return v, false
-		}
-		// Only try the underscore variant if the name actually contains hyphens
-		normalized := strings.ReplaceAll(inputName, "-", "_")
-		if normalized != inputName {
-			envKey = "INPUT_" + strings.ToUpper(normalized)
-			if v := os.Getenv(envKey); v != "" {
-				return v, false
-			}
-		}
-		// Input not set — return empty string (matches GitHub Actions behavior
-		// where unset inputs default to empty string)
-		return "", false
-	}
-
-	// env.X → env var
-	if strings.HasPrefix(ref, "env.") {
-		return os.Getenv(strings.TrimPrefix(ref, "env.")), false
+	if lit, ok := stringLiteral(ref); ok {
+		return lit, false
 	}
 
 	// Boolean literals — return as-is (these are valid expression values,
@@ -454,12 +520,17 @@ func resolveContextRef(ref string) (string, bool) {
 	if lower == "true" || lower == "false" {
 		return lower, false
 	}
+	if lower == "null" {
+		return "", false
+	}
 
 	// Numeric literals — return as-is
 	if _, err := strconv.ParseFloat(ref, 64); err == nil {
 		return ref, false
 	}
 
-	// Dotted context refs (github.*, steps.*, etc.) — not yet supported
+	if v, ok := ec.lookup(ref); ok {
+		return v, false
+	}
 	return ref, true
 }

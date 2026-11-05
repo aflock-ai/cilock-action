@@ -182,7 +182,7 @@ func TestRunCompositeRun_CustomShellTemplateRunsDeclaredShell(t *testing.T) {
 		Run:   "import sys\nopen(" + `"` + out + `"` + ", 'w').write('python:' + sys.argv[0])\n",
 		Shell: "python3 {0}",
 	}
-	env := BuildActionEnv(&ActionMetadata{}, "", nil, nil)
+	env := mustBuildEnv(t, &ActionMetadata{}, "", nil, nil)
 	_, err := quietRunner(nil).execRunStep(context.Background(), step, []byte(step.Run), env)
 	require.NoError(t, err, "python source must not be handed to bash")
 
@@ -204,7 +204,7 @@ func TestRunCompositeRun_CustomShellTemplateSubstitutesPath(t *testing.T) {
 		Run:   `printf '%s' "$0" > "` + out + `"; ls -l "$0" | cut -c1-10 >> "` + out + `"`,
 		Shell: "sh -e {0}",
 	}
-	env := BuildActionEnv(&ActionMetadata{}, "", nil, nil)
+	env := mustBuildEnv(t, &ActionMetadata{}, "", nil, nil)
 	_, err := quietRunner(nil).execRunStep(context.Background(), step, []byte(step.Run), env)
 	require.NoError(t, err)
 	got, err := os.ReadFile(out)
@@ -214,7 +214,7 @@ func TestRunCompositeRun_CustomShellTemplateSubstitutesPath(t *testing.T) {
 
 func TestRunCompositeRun_CustomShellWithoutPlaceholderFails(t *testing.T) {
 	step := CompositeStep{Run: "echo hi", Shell: "some-custom-shell"}
-	env := BuildActionEnv(&ActionMetadata{}, "", nil, nil)
+	env := mustBuildEnv(t, &ActionMetadata{}, "", nil, nil)
 	_, err := quietRunner(nil).execRunStep(context.Background(), step, []byte(step.Run), env)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "{0}")
@@ -249,5 +249,88 @@ func TestParseActionYAMLRecordsDigestOfParsedBytes(t *testing.T) {
 		meta, err := ParseActionYAML(dir)
 		require.NoError(t, err)
 		assert.Equal(t, hexSHA256(body), meta.SourceSHA256, name)
+	}
+}
+
+// GitHub's runner wraps a pwsh/powershell body (ScriptHandlerHelpers.
+// FixUpScriptContents): $ErrorActionPreference = 'stop' first, and last an
+// exit with $LASTEXITCODE, so a failing native command on the last line fails
+// the step. A fake pwsh on PATH captures the argv and the script it is handed;
+// the record's digest is over those bytes, its Script the declared body.
+func TestRunComposite_PowerShellScriptMatchesGitHub(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake pwsh is a POSIX shell script")
+	}
+	bin := t.TempDir()
+	fake := "#!/bin/sh\np=${2#\". '\"}; p=${p%\"'\"}\ncp \"$p\" \"$CAPTURE\"\nprintf '%s\\n' \"$@\" > \"$CAPTURE.argv\"\n"
+	for _, name := range []string{"pwsh", "powershell"} {
+		require.NoError(t, os.WriteFile(filepath.Join(bin, name), []byte(fake), 0o755))
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	const run = "Write-Output hi\ngit diff --exit-code"
+	for _, shell := range []string{"pwsh", "powershell"} {
+		t.Run(shell, func(t *testing.T) {
+			capture := filepath.Join(t.TempDir(), "script")
+			meta := &ActionMetadata{Runs: ActionRuns{Using: "composite", Steps: []CompositeStep{
+				{Name: "ps", Run: run, Shell: shell, Env: map[string]string{"CAPTURE": capture}},
+			}}}
+			rec := &StepRecorder{Mode: "content"}
+			require.NoError(t, quietRunner(rec).runComposite(context.Background(), meta, t.TempDir()))
+
+			want := "$ErrorActionPreference = 'stop'\n" + run + "\n" +
+				`if ((Test-Path -LiteralPath variable:\LASTEXITCODE)) { exit $LASTEXITCODE }`
+			got, err := os.ReadFile(capture)
+			require.NoError(t, err)
+			assert.Equal(t, want, string(got))
+
+			argv, err := os.ReadFile(capture + ".argv")
+			require.NoError(t, err)
+			lines := strings.Split(strings.TrimSpace(string(argv)), "\n")
+			require.Len(t, lines, 2)
+			assert.Equal(t, "-command", lines[0])
+			assert.Regexp(t, `^\. '.+\.ps1'$`, lines[1])
+
+			require.Len(t, rec.Steps, 1)
+			assert.Equal(t, hexSHA256(want), rec.Steps[0].SHA256, "digest is over the bytes the interpreter ran")
+			assert.Equal(t, run, rec.Steps[0].Script, "the record embeds the declared body")
+		})
+	}
+}
+
+// The same, executed by a real pwsh: a failing native command on the last
+// line fails the step and later steps do not run; a failing cmdlet stops the
+// script. pwsh -command ". 'file'" reports any failure as 1 (pwsh 7.4: a
+// dot-sourced `exit 3` still exits 1), so GitHub's step fails with 1 too.
+// Skipped where pwsh is not installed.
+func TestRunComposite_PwshFailingNativeCommandFailsStep(t *testing.T) {
+	if _, err := exec.LookPath("pwsh"); err != nil {
+		t.Skip("pwsh not installed")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("native commands below are POSIX")
+	}
+	skipWithoutBash(t)
+
+	for name, tc := range map[string]struct {
+		run  string
+		code int
+	}{
+		"native last line": {"Write-Output before\nsh -c 'exit 3'", 1},
+		"cmdlet error":     {"Write-Error boom\nsh -c 'touch \"$AFTER\"'", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			after := filepath.Join(t.TempDir(), "after")
+			meta := &ActionMetadata{Runs: ActionRuns{Using: "composite", Steps: []CompositeStep{
+				{Name: "ps", Run: tc.run, Shell: "pwsh", Env: map[string]string{"AFTER": after}},
+				{Name: "next", Run: `touch "$AFTER"`, Shell: "bash", Env: map[string]string{"AFTER": after}},
+			}}}
+			rec := &StepRecorder{Mode: "identity"}
+			err := quietRunner(rec).runComposite(context.Background(), meta, t.TempDir())
+			require.Error(t, err)
+			require.Len(t, rec.Steps, 1, "the step after the failure must not run")
+			assert.Equal(t, tc.code, rec.Steps[0].ExitCode)
+			assert.NoFileExists(t, after)
+		})
 	}
 }

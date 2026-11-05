@@ -146,7 +146,20 @@ func (r *Runner) buildDockerImage(ctx context.Context, actionDir, dockerfilePath
 }
 
 func (r *Runner) runDockerContainer(ctx context.Context, meta *ActionMetadata, image string) error {
-	env := r.actionEnv(meta, "")
+	env, ec, err := r.actionEnv(meta, "")
+	if err != nil {
+		return err
+	}
+	// runs.args are expressions, evaluated before the container starts. The
+	// record keeps them as declared: an evaluated arg may carry an input
+	// that is a secret.
+	runMeta := *meta
+	runMeta.Runs.Args = make([]string, len(meta.Runs.Args))
+	for i, a := range meta.Runs.Args {
+		if runMeta.Runs.Args[i], err = ec.substitute(a); err != nil {
+			return fmt.Errorf("runs.args[%d]: %w", i, err)
+		}
+	}
 
 	workspace := os.Getenv("GITHUB_WORKSPACE")
 	if workspace == "" {
@@ -165,7 +178,7 @@ func (r *Runner) runDockerContainer(ctx context.Context, meta *ActionMetadata, i
 	// CLI's environment, which `-e NAME` copies from, or, where a value would
 	// reconfigure the CLI itself, in a 0600 env-file removed after the run.
 	cliEnv, viaFile, onArgv := splitDockerEnv(env)
-	args := buildDockerRunArgs(meta, image, excludeEnv(env, slices.Concat(viaFile, onArgv)), workspace)
+	args := buildDockerRunArgs(&runMeta, image, excludeEnv(env, slices.Concat(viaFile, onArgv)), workspace)
 	for _, e := range onArgv {
 		args = slices.Insert(args, 1, "-e", e)
 	}

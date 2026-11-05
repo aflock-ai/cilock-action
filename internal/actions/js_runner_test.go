@@ -194,7 +194,7 @@ func TestRunJavaScript_EnvVars(t *testing.T) {
 
 	actionDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(actionDir, "env.js"),
-		[]byte(`console.log(process.env.INPUT_MY_INPUT)`), 0o644))
+		[]byte(`console.log(process.env['INPUT_MY-INPUT'])`), 0o644))
 
 	var stdout, stderr bytes.Buffer
 	r := &Runner{

@@ -55,7 +55,9 @@ func TestActionEnvWithholdsCIOIDCCredentialsByDefault(t *testing.T) {
 	r := NewRunner(nil, map[string]string{"SIGSTORE_ID_TOKEN": "explicitly-passed"})
 	meta := &ActionMetadata{Runs: ActionRuns{Using: "node20", Main: "index.js"}}
 
-	names := envNames(r.actionEnv(meta, t.TempDir()))
+	env, _, err := r.actionEnv(meta, t.TempDir())
+	require.NoError(t, err)
+	names := envNames(env)
 	for _, n := range []string{"ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "SIGSTORE_ID_TOKEN"} {
 		assert.False(t, names[n], "wrapped action received %s", n)
 	}
@@ -74,7 +76,9 @@ func TestActionEnvInheritsWithOptOut(t *testing.T) {
 	r.InheritCIOIDC = true
 	meta := &ActionMetadata{Runs: ActionRuns{Using: "node20", Main: "index.js"}}
 
-	names := envNames(r.actionEnv(meta, t.TempDir()))
+	env, _, err := r.actionEnv(meta, t.TempDir())
+	require.NoError(t, err)
+	names := envNames(env)
 	assert.True(t, names["ACTIONS_ID_TOKEN_REQUEST_URL"])
 	assert.True(t, names["ACTIONS_ID_TOKEN_REQUEST_TOKEN"])
 	require.NotNil(t, r.ChildEnv())
@@ -107,7 +111,9 @@ func TestSubRunnerCarriesOptOutAndReportsToParent(t *testing.T) {
 	parent := NewRunner(nil, nil)
 	sub := parent.newSubRunner(nil, map[string]string{"SIGSTORE_ID_TOKEN": "nested"})
 	assert.False(t, sub.InheritCIOIDC)
-	names := envNames(sub.actionEnv(meta, t.TempDir()))
+	env, _, err := sub.actionEnv(meta, t.TempDir())
+	require.NoError(t, err)
+	names := envNames(env)
 	assert.False(t, names["SIGSTORE_ID_TOKEN"])
 	require.NotNil(t, parent.ChildEnv(), "the nested runner's record must reach the parent")
 	assert.Contains(t, parent.ChildEnv().Scrubbed, "SIGSTORE_ID_TOKEN")

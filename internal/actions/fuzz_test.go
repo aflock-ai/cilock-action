@@ -174,6 +174,6 @@ func FuzzEvaluateSimpleCondition(f *testing.F) {
 	f.Add("env.env.env.")
 
 	f.Fuzz(func(t *testing.T, condition string) {
-		_, _ = evaluateSimpleCondition(condition)
+		_, _ = evaluateSimpleCondition(condition, testExprContext(nil))
 	})
 }

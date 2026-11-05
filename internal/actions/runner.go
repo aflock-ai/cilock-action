@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/aflock-ai/rookery/attestation"
 )
@@ -70,14 +72,64 @@ func (r *Runner) root() *Runner {
 }
 
 // actionEnv is the environment every runner hands the action: BuildActionEnv,
-// minus the CI OIDC credentials unless InheritCIOIDC is set. The outcome is
-// folded into the top-level runner's record. Runners must use this, never
-// BuildActionEnv directly.
-func (r *Runner) actionEnv(meta *ActionMetadata, actionDir string) []string {
-	env, rec := attestation.ChildEnviron(BuildActionEnv(meta, actionDir, r.UserInputs, r.ExtraEnv), r.InheritCIOIDC)
+// minus the CI OIDC credentials unless InheritCIOIDC is set, and the
+// expression context over that same environment, so an expression cannot
+// read a withheld credential either. The outcome is folded into the
+// top-level runner's record. Runners must use this, never BuildActionEnv
+// directly.
+func (r *Runner) actionEnv(meta *ActionMetadata, actionDir string) ([]string, exprContext, error) {
+	// The first scrub, over the env context and supplied inputs, is recorded
+	// too: an input it removed never reaches the final pass.
+	var pre *attestation.ChildEnvRecord
+	scrub := func(e []string) []string {
+		kept, rec := attestation.ChildEnviron(e, r.InheritCIOIDC)
+		pre = rec
+		return kept
+	}
+	full, ec, withheld, err := buildActionEnv(meta, actionDir, r.UserInputs, r.ExtraEnv, scrub)
+	if err != nil {
+		return nil, exprContext{}, err
+	}
+	env, rec := attestation.ChildEnviron(full, r.InheritCIOIDC)
+	// A variable or input carrying a withheld value (action-inputs copying
+	// the token request credential, say) is withheld with it.
+	for v := range withheldValues(full, env) {
+		withheld[v] = true
+	}
+	env = slices.DeleteFunc(env, func(e string) bool {
+		name, v, _ := strings.Cut(e, "=")
+		if withheld[v] {
+			rec.Scrubbed = append(rec.Scrubbed, name)
+			return true
+		}
+		return false
+	})
+	slices.Sort(rec.Scrubbed)
+	for name, v := range ec.inputs {
+		if withheld[v] {
+			delete(ec.inputs, name)
+		}
+	}
 	root := r.root()
-	root.childEnv = root.childEnv.Merge(rec)
-	return env
+	root.childEnv = root.childEnv.Merge(pre).Merge(rec)
+	ec.env = env
+	return env, ec, nil
+}
+
+// withheldValues is the non-empty values of the entries of full that the
+// scrub removed.
+func withheldValues(full, kept []string) map[string]bool {
+	keptSet := make(map[string]bool, len(kept))
+	for _, e := range kept {
+		keptSet[e] = true
+	}
+	withheld := map[string]bool{}
+	for _, e := range full {
+		if _, v, _ := strings.Cut(e, "="); !keptSet[e] && v != "" {
+			withheld[v] = true
+		}
+	}
+	return withheld
 }
 
 // newSubRunner starts a runner for a nested `uses:` action. It carries this
