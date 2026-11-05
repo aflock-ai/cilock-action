@@ -30,7 +30,7 @@ All configuration uses `CILOCK_*` environment variables:
 | `CILOCK_STEP` | Step name (required) | |
 | `CILOCK_COMMAND` | Shell command to run (required) | |
 | `CILOCK_ACTION_BASE_URL` | https:// directory of your mirror (required; the job stops without it). For an exact tag the job first fetches `<version>/cilock_action-<ver>-<os>-<arch>.tar.gz` and its `.sha256`, the layout the release fan-out publishes at `cilock.dev/dl/<tag>/`; otherwise, and for `latest`, `<version>/cilock-action_<os>_<arch>.tar.gz` and `<version>/checksums.txt`. | |
-| `CILOCK_VERSION` | Release directory under the base URL | `latest` |
+| `CILOCK_VERSION` | A release tag (`vX.Y.Z`, optional `-pre`), refused otherwise before any download, or `latest`. `latest` reads `latest` from `<base>/manifest.json` (a mirror of `cilock.dev/dl` carries it); a mirror with no manifest falls back to its legacy `latest/` directory with a warning, since releases from the fan-out onward do not update it. | `latest` |
 | `CILOCK_ATTESTATIONS` | Attestor list, separated by spaces or commas | `environment git gitlab` |
 | `CILOCK_ENABLE_ARCHIVISTA` | Store attestations in Archivista. Set but empty (an unset `$VAR`) is refused | `true` |
 | `CILOCK_PLATFORM_URL` | TestifySec platform the job uploads to, timestamps against and signs with. Set but empty (an unset `$VAR`) is refused | `https://platform.testifysec.com` |

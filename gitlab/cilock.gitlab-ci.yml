@@ -64,24 +64,73 @@
           ;;
       esac
 
-      # Download the cilock-action archive and verify its sha256. For an exact
-      # tag, the release fan-out's layout comes first (cilock.dev/dl/<tag>/:
+      # CILOCK_VERSION is a release tag (vX.Y.Z[-pre]) or "latest", checked
+      # before any download: a glob let "v1.2.3/../v6.6.6" or "../outside"
+      # walk the mirror to another directory.
+      is_tag() {
+        case "$1" in
+          v[0-9]*.[0-9]*.[0-9]*) ;;
+          *) return 1 ;;
+        esac
+        case "$1" in
+          *..*|*[!0-9A-Za-z.-]*) return 1 ;;
+        esac
+        core="${1#v}"; core="${core%%-*}"
+        case "$core" in
+          *[!0-9.]*|.*|*.) return 1 ;;
+        esac
+        [ "$(printf '%s' "$core" | tr -cd . | wc -c | tr -d ' ')" = 2 ]
+      }
+      VERSION="${CILOCK_VERSION}"
+      if [ "${VERSION}" != "latest" ] && ! is_tag "${VERSION}"; then
+        echo "CILOCK_VERSION must be a release tag such as v4.9.0 or \"latest\" (got: '${VERSION}')" >&2
+        exit 1
+      fi
+
+      # "latest" resolves through the mirror's manifest.json (a mirror of
+      # cilock.dev/dl carries it) to that release's fan-out archive. Only a
+      # mirror that answers 404 for the manifest falls back to the
+      # GitHub-release layout's latest/ directory, which no new release
+      # populates. Any other answer (5xx, 401/403, a dead connection) fails:
+      # a blip must not install a stale latest/ beside a current manifest.
+      if [ "${VERSION}" = "latest" ]; then
+        MANIFEST_URL="${CILOCK_ACTION_BASE_URL%/}/manifest.json"
+        code="$(curl -sSL -o /tmp/cilock-manifest.json -w '%{http_code}' "${MANIFEST_URL}")" || code="000"
+        case "${code}" in
+          200)
+            VERSION="$(sed -n 's/.*"latest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/cilock-manifest.json | head -n 1)"
+            if ! is_tag "${VERSION}"; then
+              echo "${MANIFEST_URL} names no release tag as latest (got: '${VERSION}')" >&2
+              exit 1
+            fi
+            echo "latest is ${VERSION} (${MANIFEST_URL})"
+            ;;
+          404) ;;
+          *)
+            echo "${MANIFEST_URL} answered HTTP ${code}; refusing to guess the latest release. Retry, or pin CILOCK_VERSION." >&2
+            exit 1
+            ;;
+        esac
+      fi
+
+      # Download the cilock-action archive and verify its sha256. For a tag,
+      # the release fan-out's layout comes first (cilock.dev/dl/<tag>/:
       # cilock_action-<ver>-<os>-<arch>.tar.gz beside its .sha256); a mirror of
       # the older GitHub-release layout (cilock-action_<os>_<arch>.tar.gz and
-      # checksums.txt) is the fallback, and the only layout "latest" has.
-      BASE_URL="${CILOCK_ACTION_BASE_URL%/}/${CILOCK_VERSION}"
+      # checksums.txt) is the fallback.
+      BASE_URL="${CILOCK_ACTION_BASE_URL%/}/${VERSION}"
       ASSET=""
-      case "${CILOCK_VERSION}" in
-        v[0-9]*.[0-9]*.[0-9]*)
-          ASSET="cilock_action-${CILOCK_VERSION#v}-${OS}-${ARCH}.tar.gz"
-          echo "Downloading cilock-action from ${BASE_URL}/${ASSET}"
-          if curl -fsSL -o "/tmp/${ASSET}" "${BASE_URL}/${ASSET}" &&
-             curl -fsSL -o /tmp/cilock-checksums.txt "${BASE_URL}/${ASSET}.sha256"; then :; else
-            echo "${BASE_URL}/${ASSET} not found; trying the GitHub-release layout"
-            ASSET=""
-          fi
-          ;;
-      esac
+      if [ "${VERSION}" != "latest" ]; then
+        ASSET="cilock_action-${VERSION#v}-${OS}-${ARCH}.tar.gz"
+        echo "Downloading cilock-action from ${BASE_URL}/${ASSET}"
+        if curl -fsSL -o "/tmp/${ASSET}" "${BASE_URL}/${ASSET}" &&
+           curl -fsSL -o /tmp/cilock-checksums.txt "${BASE_URL}/${ASSET}.sha256"; then :; else
+          echo "${BASE_URL}/${ASSET} not found; trying the GitHub-release layout"
+          ASSET=""
+        fi
+      else
+        echo "WARNING: ${CILOCK_ACTION_BASE_URL%/} has no manifest.json; installing its legacy latest/ directory, which releases from the fan-out onward do not update. Pin CILOCK_VERSION or mirror cilock.dev/dl with its manifest." >&2
+      fi
       if [ -z "${ASSET}" ]; then
         ASSET="cilock-action_${OS}_${ARCH}.tar.gz"
         echo "Downloading cilock-action from ${BASE_URL}/${ASSET}"

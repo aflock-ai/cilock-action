@@ -95,8 +95,10 @@ func runLegacySetup(t *testing.T, env ...string) (string, string, error) {
 	log := filepath.Join(logDir, "curl.log")
 	for name, body := range map[string]string{
 		// CURL_FAIL, when set, makes every URL containing it fail the way
-		// curl -f does on a 404 (exit 22, no file).
-		"curl":      "#!/bin/sh\necho \"$@\" >> " + log + "\nfor a in \"$@\"; do case \"$a\" in *\"${CURL_FAIL:-\\0}\"*) [ -n \"${CURL_FAIL:-}\" ] && exit 22 ;; esac; done\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n: > \"$out\"\n",
+		// curl -f does on a 404 (exit 22, no file). A manifest.json answers
+		// MANIFEST_STATUS (default 200 with MANIFEST_BODY, else 404), printed
+		// for -w; MANIFEST_STATUS=000 is a connection failure (exit 7).
+		"curl":      "#!/bin/sh\necho \"$@\" >> " + log + "\nfor a in \"$@\"; do case \"$a\" in *\"${CURL_FAIL:-\\0}\"*) [ -n \"${CURL_FAIL:-}\" ] && exit 22 ;; esac; done\nurl=; out=; w=\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=$2; shift ;; -w) w=1; shift ;; -*) ;; *) url=$1 ;; esac; shift; done\ncase \"$url\" in *manifest.json) st=${MANIFEST_STATUS:-}; [ -n \"$st\" ] || { [ -n \"${MANIFEST_BODY:-}\" ] && st=200 || st=404; }; [ \"$st\" = 000 ] && exit 7; [ \"$st\" = 200 ] && printf '%s' \"$MANIFEST_BODY\" > \"$out\" || printf 'error page' > \"$out\"; [ -n \"$w\" ] && printf '%s' \"$st\"; exit 0 ;; *) : > \"$out\" ;; esac\n",
 		"sha256sum": "#!/bin/sh\nexit 0\n",
 		// The installed stub records every run: the setup must never run it.
 		"tar":   "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -C ] && d=$2; shift; done\nprintf '#!/bin/sh\\necho ran >> " + log + ".ran\\n' > \"$d/cilock-action\"\n",
@@ -191,18 +193,85 @@ func TestLegacyTemplatePrefersTheFanOutLayoutAndFallsBack(t *testing.T) {
 		}
 	}
 
-	// latest names no version to build the fan-out file name from.
+	// latest on a mirror with no manifest.json: the legacy layout, loudly.
 	out, logged, err = runLegacySetup(t, base, "CILOCK_VERSION=latest")
 	if err != nil {
 		t.Fatalf("latest: %v\n%s", err, out)
 	}
 	if strings.Contains(logged, "cilock_action-") || !strings.Contains(logged, "/latest/cilock-action_linux_amd64.tar.gz") {
-		t.Errorf("latest: want only the legacy layout, got %q", logged)
+		t.Errorf("latest without a manifest: want only the legacy layout, got %q", logged)
+	}
+	if !strings.Contains(out, "WARNING") {
+		t.Errorf("latest fell back to the legacy layout without a warning:\n%s", out)
 	}
 
 	// Neither layout present: fail, naming both.
 	out, _, err = runLegacySetup(t, base, "CURL_FAIL=cilock")
 	if err == nil {
 		t.Fatalf("succeeded with nothing to download:\n%s", out)
+	}
+}
+
+// latest resolves through the mirror's manifest.json (a mirror of
+// cilock.dev/dl carries it) to the release's fan-out archive. The fan-out
+// publishes nothing in the legacy layout, so without this a fan-out mirror
+// fails and a stale legacy latest/ installs an old binary unnoticed.
+func TestLegacyTemplateResolvesLatestThroughTheManifest(t *testing.T) {
+	base := "CILOCK_ACTION_BASE_URL=https://mirror.corp.internal/cilock-action"
+	for _, body := range []string{`{"schema":1,"latest":"v4.9.0","versions":[]}`, "{\n  \"schema\": 1,\n  \"latest\": \"v4.9.0\",\n  \"versions\": []\n}\n"} {
+		out, logged, err := runLegacySetup(t, base, "CILOCK_VERSION=latest", "MANIFEST_BODY="+body)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		for _, want := range []string{"/manifest.json", "/v4.9.0/cilock_action-4.9.0-linux-amd64.tar.gz", "/v4.9.0/cilock_action-4.9.0-linux-amd64.tar.gz.sha256"} {
+			if !strings.Contains(logged, want) {
+				t.Errorf("no fetch of %s in %q", want, logged)
+			}
+		}
+		if strings.Contains(logged, "/latest/") {
+			t.Errorf("a manifest named the release, yet the legacy latest/ was fetched: %q", logged)
+		}
+	}
+	for _, bad := range []string{`{"latest":"../outside"}`, `{"latest":"main"}`, `{"latest":"v4.9.0/../v6.6.6"}`, `{"latest":""}`, `{}`} {
+		if out, logged, err := runLegacySetup(t, base, "CILOCK_VERSION=latest", "MANIFEST_BODY="+bad); err == nil {
+			t.Errorf("manifest %s accepted:\n%s\n%s", bad, out, logged)
+		}
+	}
+}
+
+// CILOCK_VERSION is a release tag or latest, checked before any download: a
+// glob let v1.2.3/../v6.6.6 and ../outside walk to another directory.
+func TestLegacyTemplateRefusesAVersionThatIsNotATag(t *testing.T) {
+	base := "CILOCK_ACTION_BASE_URL=https://mirror.corp.internal/cilock-action"
+	for _, bad := range []string{"v1.2.3/../v6.6.6", "../outside", "v1.2.3 ", "v1", "v1.2", "1.2.3", "v1..2.3", "v1.2.3/x", "", "main"} {
+		out, logged, err := runLegacySetup(t, base, "CILOCK_VERSION="+bad)
+		if err == nil {
+			t.Errorf("CILOCK_VERSION %q accepted:\n%s", bad, out)
+		}
+		if logged != "" {
+			t.Errorf("CILOCK_VERSION %q: curl ran before the check: %q", bad, logged)
+		}
+	}
+	for _, good := range []string{"v1.2.3", "v10.20.30-rc.1"} {
+		if out, _, err := runLegacySetup(t, base, "CILOCK_VERSION="+good); err != nil {
+			t.Errorf("CILOCK_VERSION %q refused: %v\n%s", good, err, out)
+		}
+	}
+}
+
+// Only a mirror that answers 404 for manifest.json falls back to latest/.
+// A 5xx, an auth failure or a dead connection is reported as itself: a mirror
+// with a current manifest and a stale latest/ must not install the stale
+// binary because the manifest fetch blipped (Codex on #17313).
+func TestLegacyTemplateLatestFailsOnAManifestErrorInsteadOfFallingBack(t *testing.T) {
+	base := "CILOCK_ACTION_BASE_URL=https://mirror.corp.internal/cilock-action"
+	for _, status := range []string{"500", "503", "403", "401", "000"} {
+		out, logged, err := runLegacySetup(t, base, "CILOCK_VERSION=latest", "MANIFEST_STATUS="+status, `MANIFEST_BODY={"latest":"v4.9.0"}`)
+		if err == nil {
+			t.Errorf("manifest %s: setup succeeded:\n%s", status, out)
+		}
+		if strings.Contains(logged, "/latest/") || strings.Contains(logged, "cilock_action-") {
+			t.Errorf("manifest %s: downloaded anyway: %q", status, logged)
+		}
 	}
 }
