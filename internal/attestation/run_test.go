@@ -200,7 +200,8 @@ func TestBuildTimestampers_Empty(t *testing.T) {
 	cfg := &config.Config{
 		TimestampServers: nil,
 	}
-	ts := buildTimestampers(cfg)
+	ts, err := buildTimestampers(cfg)
+	require.NoError(t, err)
 	assert.Empty(t, ts)
 }
 
@@ -212,7 +213,8 @@ func TestBuildTimestampers_Multiple(t *testing.T) {
 			"https://tsa3.example.com",
 		},
 	}
-	ts := buildTimestampers(cfg)
+	ts, err := buildTimestampers(cfg)
+	require.NoError(t, err)
 	assert.Len(t, ts, 3)
 }
 
@@ -560,7 +562,8 @@ func TestBuildTimestampers_SingleServer(t *testing.T) {
 	cfg := &config.Config{
 		TimestampServers: []string{"https://tsa.example.com"},
 	}
-	ts := buildTimestampers(cfg)
+	ts, err := buildTimestampers(cfg)
+	require.NoError(t, err)
 	assert.Len(t, ts, 1)
 }
 

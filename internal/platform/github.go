@@ -161,6 +161,14 @@ func ParseGitHub() (*config.Config, error) {
 		c.TimestampServers = strings.Fields(tsStr)
 	}
 
+	// timestamp-allow-http loosens a security default, so only true or false:
+	// a typo must not read as off and surface later as "must use HTTPS".
+	allowHTTP, err := strictBool("timestamp-allow-http", ghInput("TIMESTAMP_ALLOW_HTTP"))
+	if err != nil {
+		return nil, err
+	}
+	c.TimestampAllowHTTP = allowHTTP
+
 	// Intermediates — comma-separated
 	if v := ghInput("INTERMEDIATES"); v != "" {
 		c.IntermediatePaths = strings.Split(v, ",")
@@ -314,6 +322,18 @@ func ghInputDefault(name, defaultVal string) string {
 // ghInputBool reads a GitHub Actions input as a boolean (true/false string).
 func ghInputBool(name string) bool {
 	return strings.EqualFold(ghInput(name), "true")
+}
+
+// strictBool parses an opt-in switch: "" is false, true or false in any case,
+// anything else is refused with the input's name.
+func strictBool(name, v string) (bool, error) {
+	switch {
+	case v == "", strings.EqualFold(v, "false"):
+		return false, nil
+	case strings.EqualFold(v, "true"):
+		return true, nil
+	}
+	return false, fmt.Errorf("%s must be true or false, got %q", name, v)
 }
 
 // ghInputBoolDefault reads a GitHub Actions input as a boolean with a default.

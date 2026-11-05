@@ -105,6 +105,10 @@ type Config struct {
 
 	// Timestamps
 	TimestampServers []string
+	// TimestampAllowHTTP lets a TimestampServers URL use plain http:// on a
+	// public host (cilock's --timestamp-allow-http), for TSAs such as
+	// DigiCert's that answer RFC 3161 on HTTP only. Off by default.
+	TimestampAllowHTTP bool
 
 	// Environment filtering
 	EnvAddSensitiveKey     []string

@@ -148,6 +148,9 @@ inputs:
   # === Timestamps ===
   timestamp-servers:
     description: "Space-separated timestamp server URLs (derived from platform-url if not set)"
+  timestamp-allow-http:
+    description: "Allow a plain http:// timestamp server on a public host, such as DigiCert's http://timestamp.digicert.com, which answers RFC 3161 over HTTP only. Off by default: without it an http:// TSA that is not local or private is refused before the command runs. Only the transport changes; the token is still signature-checked and bound to this request's digest and nonce, but the digest being timestamped is visible on the network"
+    default: "false"
 
   # === Environment filtering ===
   env-add-sensitive-key:

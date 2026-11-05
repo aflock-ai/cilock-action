@@ -110,6 +110,12 @@ func ParseGitLab() (*config.Config, error) {
 		c.TimestampServers = strings.Fields(tsStr)
 	}
 
+	allowHTTP, err := strictBool("CILOCK_TIMESTAMP_ALLOW_HTTP", glEnv("TIMESTAMP_ALLOW_HTTP"))
+	if err != nil {
+		return nil, err
+	}
+	c.TimestampAllowHTTP = allowHTTP
+
 	// Intermediates
 	if v := glEnv("INTERMEDIATES"); v != "" {
 		c.IntermediatePaths = strings.Split(v, ",")

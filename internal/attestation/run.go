@@ -85,7 +85,10 @@ func Run(ctx context.Context, cfg *config.Config, command []string) (*Result, er
 		return nil, fmt.Errorf("failed to build signers: %w", err)
 	}
 
-	timestampers := buildTimestampers(cfg)
+	timestampers, err := buildTimestampers(cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	attestors, err := buildAttestors(cfg, command)
 	if err != nil {
@@ -169,7 +172,10 @@ func RunAction(ctx context.Context, cfg *config.Config, actionCfg *ActionConfig,
 		return nil, fmt.Errorf("failed to build signers: %w", err)
 	}
 
-	timestampers := buildTimestampers(cfg)
+	timestampers, err := buildTimestampers(cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	// Build action-specific attestors: material + githubaction + product (no commandrun).
 	// The githubaction attestor runs during the Execute phase (between material and product),
@@ -311,12 +317,40 @@ func buildSigners(ctx context.Context, cfg *config.Config) ([]cryptoutil.Signer,
 	return signers, nil
 }
 
-func buildTimestampers(cfg *config.Config) []timestamp.Timestamper {
+// buildTimestampers checks every TSA URL before the command runs: rookery
+// checks it only when signing, so a refused URL used to fail the step after
+// the build (#17177). A plain-HTTP TSA on a public host is refused unless
+// timestamp-allow-http is set. RFC 3161 tokens are signed, and the response
+// is still CMS-verified and bound to the request's imprint and nonce, so the
+// opt-in loosens only the transport; the default stays HTTPS.
+func buildTimestampers(cfg *config.Config) ([]timestamp.Timestamper, error) {
 	var ts []timestamp.Timestamper
-	for _, url := range cfg.TimestampServers {
-		ts = append(ts, timestamp.NewTimestamper(timestamp.TimestampWithUrl(url)))
+	warned := false
+	for _, raw := range cfg.TimestampServers {
+		u, perr := url.Parse(raw)
+		target := "<unparseable TSA URL>"
+		if perr == nil && u.Host != "" {
+			// Scheme and host only: a TSA URL can carry credentials or a token.
+			target = u.Scheme + "://" + u.Host
+		}
+		isHTTP := perr == nil && strings.EqualFold(u.Scheme, "http")
+		if err := timestamp.ValidateTSAURL(raw, cfg.TimestampAllowHTTP); err != nil {
+			if isHTTP && !cfg.TimestampAllowHTTP {
+				return nil, fmt.Errorf("timestamp server %s: %w; set timestamp-allow-http: \"true\" (GitLab: CILOCK_TIMESTAMP_ALLOW_HTTP=true) to use a TSA that answers only over plain HTTP", target, err)
+			}
+			return nil, fmt.Errorf("timestamp server %s: %w", target, err)
+		}
+		opts := []timestamp.TSPTimestamperOption{timestamp.TimestampWithUrl(raw)}
+		if cfg.TimestampAllowHTTP {
+			opts = append(opts, timestamp.TimestampWithAllowInsecureHTTP(true))
+			if isHTTP && !warned {
+				log.Warnf("timestamping over plain HTTP (%s): the token is still verified, but the digest being timestamped is visible on the network", target)
+				warned = true
+			}
+		}
+		ts = append(ts, timestamp.NewTimestamper(opts...))
 	}
-	return ts
+	return ts, nil
 }
 
 // productOptions applies the product-include-glob and product-exclude-glob
