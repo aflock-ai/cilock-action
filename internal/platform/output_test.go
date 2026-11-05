@@ -79,7 +79,7 @@ func TestSetOutput_GitHubMultilineValue(t *testing.T) {
 
 	data, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
-	assert.Equal(t, "json<<EOF\nline1\nline2\nline3\nEOF\n", string(data))
+	assert.Equal(t, map[string]string{"json": "line1\nline2\nline3"}, parseGitHubOutput(t, string(data)))
 }
 
 func TestSetOutput_GitHubWithoutFile_FallsBackToSetOutputCommand(t *testing.T) {
@@ -243,7 +243,7 @@ func TestSetGitHubOutput_SingleLineFormat(t *testing.T) {
 	data, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	assert.Equal(t, "simple=value-no-newlines\n", string(data))
-	assert.NotContains(t, string(data), "EOF", "single-line values must not use heredoc")
+	assert.NotContains(t, string(data), "<<", "single-line values must not use heredoc")
 }
 
 func TestSetGitHubOutput_MultilineUsesHeredoc(t *testing.T) {
@@ -260,8 +260,8 @@ func TestSetGitHubOutput_MultilineUsesHeredoc(t *testing.T) {
 	data, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 
-	expected := "payload<<EOF\n{\n  \"key\": \"value\"\n}\nEOF\n"
-	assert.Equal(t, expected, string(data))
+	assert.Equal(t, map[string]string{"payload": multiline}, parseGitHubOutput(t, string(data)))
+	assert.Regexp(t, `^payload<<ghadelimiter_[0-9a-f-]{36}\n`, string(data))
 }
 
 func TestSetGitHubOutput_EmptyValueIsSingleLine(t *testing.T) {
