@@ -664,8 +664,10 @@ jobs:
           if (!ga) throw new Error('Missing github-action attestor');
           const inputs = ga.attestation.actioninputs || {};
           console.log('Captured inputs:', JSON.stringify(inputs));
-          if (inputs.greeting !== 'CUSTOM_GREETING_VALUE') throw new Error('Input not forwarded: ' + JSON.stringify(inputs));
-          console.log('=== PASS: action inputs correctly forwarded and captured ===');
+          // Names are recorded, values never are (docs/design/planned/github-action-input-redaction.md).
+          if (inputs.greeting !== '******') throw new Error('Input name not recorded or value not redacted: ' + JSON.stringify(inputs));
+          if (JSON.stringify(payload).includes('CUSTOM_GREETING_VALUE')) throw new Error('Input value signed into the attestation');
+          console.log('=== PASS: action input recorded by name, value redacted ===');
           "
 
   # Test 17: Failing action propagates error
