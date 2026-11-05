@@ -57,8 +57,8 @@ type ResolvedAction struct {
 //   - owner/repo/path@ref
 //   - docker://image:tag
 func Resolve(ctx context.Context, ref string) (*ResolvedAction, error) {
-	// Check for local action directory override (for offline/vendored testing)
-	if localDir := os.Getenv("CILOCK_LOCAL_ACTION_DIR"); localDir != "" {
+	// Offline vendored actions, for tests only (see localActionDirHook).
+	if localDir := os.Getenv("CILOCK_LOCAL_ACTION_DIR"); localActionDirHook && localDir != "" {
 		if resolved, err := resolveLocal(localDir, ref); resolved != nil || err != nil {
 			return resolved, err
 		}
@@ -90,10 +90,10 @@ func Resolve(ctx context.Context, ref string) (*ResolvedAction, error) {
 		return nil, fmt.Errorf("failed to download action %s: %w", ref, err)
 	}
 
-	// If there's a subpath, adjust the action dir
-	actionDir := dir
-	if subpath != "" {
-		actionDir = filepath.Join(dir, subpath)
+	actionDir, err := actionSubdir(dir, subpath)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, fmt.Errorf("action %s: %w", ref, err)
 	}
 
 	// Parse action.yml
@@ -132,8 +132,58 @@ func parseActionRef(ref string) (owner, repo, subpath, gitRef string, err error)
 	if gitRef == "" {
 		return "", "", "", "", fmt.Errorf("invalid action reference %q: ref must be non-empty", ref)
 	}
+	// Every part becomes a path component, here or under the local action
+	// dir. Git forbids ".." in a ref name, and GitHub has no "."/".." owner,
+	// repo or subpath segment, so refusing them loses no real action.
+	if !cleanPathSegment(owner) || !cleanPathSegment(repo) || !cleanRelPath(gitRef) {
+		return "", "", "", "", fmt.Errorf("invalid action reference %q: owner, repo and ref must be plain path segments", ref)
+	}
+	if subpath != "" && !cleanRelPath(subpath) {
+		return "", "", "", "", fmt.Errorf("invalid action reference %q: subpath must be a relative path with no empty, . or .. segments", ref)
+	}
 
 	return owner, repo, subpath, gitRef, nil
+}
+
+// cleanRelPath reports whether p is a "/"-separated relative path whose every
+// segment is a plain name. It holds a ref like release/v1 too.
+func cleanRelPath(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if !cleanPathSegment(seg) {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanPathSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\x00")
+}
+
+// actionSubdir joins subpath onto the action checkout at root and refuses a
+// result that leaves it, symlinks followed: the action.yml found there is the
+// code that runs.
+func actionSubdir(root, subpath string) (string, error) {
+	if subpath == "" {
+		return root, nil
+	}
+	if !cleanRelPath(subpath) {
+		return "", fmt.Errorf("subpath %q is not a plain relative path", subpath)
+	}
+	dir := filepath.Join(root, filepath.FromSlash(subpath))
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("subpath %q: %w", subpath, err)
+	}
+	rel, err := filepath.Rel(realRoot, realDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("subpath %q resolves outside the action checkout", subpath)
+	}
+	return dir, nil
 }
 
 // downloadAction fetches an action from GitHub using the tarball API.
@@ -204,13 +254,13 @@ func resolveLocal(localDir, ref string) (*ResolvedAction, error) {
 		return nil, nil //nolint:nilerr // invalid refs fall through to normal resolution
 	}
 
-	localPath := filepath.Join(localDir, owner, repo, gitRef)
-	if subpath != "" {
-		localPath = filepath.Join(localPath, subpath)
-	}
-
-	if _, err := os.Stat(localPath); err != nil {
+	checkout := filepath.Join(localDir, owner, repo, filepath.FromSlash(gitRef))
+	if _, err := os.Stat(checkout); err != nil {
 		return nil, nil // not found locally, fall through
+	}
+	localPath, err := actionSubdir(checkout, subpath)
+	if err != nil {
+		return nil, fmt.Errorf("local action %s: %w", ref, err)
 	}
 
 	meta, err := ParseActionYAML(localPath)
