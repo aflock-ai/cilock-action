@@ -12,7 +12,7 @@ import (
 func clearAllGitLabInputs(t *testing.T) {
 	t.Helper()
 	inputs := []string{
-		"CILOCK_COMMAND", "CILOCK_ACTION_REF", "CILOCK_STEP",
+		"CILOCK_COMMAND", "CILOCK_ARGV", "CILOCK_ACTION_REF", "CILOCK_STEP",
 		"CILOCK_OUTFILE", "CILOCK_WORKINGDIR", "CILOCK_TRACE",
 		"CILOCK_ATTESTATIONS", "CILOCK_HASHES", "CILOCK_SUBJECTS",
 		"CILOCK_PLATFORM_URL", "CILOCK_ENABLE_ARCHIVISTA", "CILOCK_ARCHIVISTA_SERVER",
@@ -85,6 +85,18 @@ func TestParseGitLab_SigstoreDefaultsFalse(t *testing.T) {
 
 	// GitLab doesn't have native OIDC for sigstore, so defaults to false
 	assert.False(t, cfg.EnableSigstore, "sigstore should default to false on GitLab")
+}
+
+// CILOCK_ARGV parses exactly like INPUT_ARGV (parity with TestParseGitHub_Argv).
+func TestParseGitLab_Argv(t *testing.T) {
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_STEP", "push")
+	t.Setenv("CILOCK_ARGV", "crane\n  copy \n\nsrc:1\r\ndst:1\n")
+
+	cfg, err := ParseGitLab()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"crane", "copy", "src:1", "dst:1"}, cfg.Argv)
+	assert.Empty(t, cfg.Command)
 }
 
 func TestParseGitLab_Subjects(t *testing.T) {

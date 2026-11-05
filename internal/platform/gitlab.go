@@ -27,6 +27,7 @@ func ParseGitLab() (*config.Config, error) {
 	c := &config.Config{
 		// Core
 		Command:   glEnv("COMMAND"),
+		Argv:      parseArgvLines(glEnv("ARGV")),
 		ActionRef: glEnv("ACTION_REF"),
 		Step:      glEnv("STEP"),
 

@@ -61,6 +61,7 @@ func ParseGitHub() (*config.Config, error) {
 	c := &config.Config{
 		// Core
 		Command:   ghInput("COMMAND"),
+		Argv:      parseArgvLines(ghInput("ARGV")),
 		ActionRef: ghInput("ACTION_REF"),
 		Step:      ghInput("STEP"),
 
@@ -352,6 +353,20 @@ func parseActionInputs(s string) (map[string]string, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+// parseArgvLines reads one argument per line, the shape of a YAML block
+// scalar. Surrounding whitespace and a trailing CR are dropped and blank lines
+// skipped, so an argument cannot be empty or begin or end with a space; inner
+// spaces are kept.
+func parseArgvLines(s string) []string {
+	var argv []string
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			argv = append(argv, line)
+		}
+	}
+	return argv
 }
 
 // parseKeyValueLines parses KEY=VALUE pairs separated by newlines.

@@ -325,3 +325,167 @@ func TestActionMode_RecordsCompositeStepsAndActionYAML(t *testing.T) {
 		})
 	}
 }
+
+// `argv:` runs the program with no shell: the recorded cmd is the argv itself,
+// an argument keeps its spaces, and nothing expands $HOME.
+func TestArgvMode_RecordsTheProgramNotAShell(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	scriptCaptureFixtureRepo(t, nil)
+	outfile := scriptCaptureRunEnv(t, "argv")
+	t.Setenv("INPUT_COMMAND", "")
+	t.Setenv("INPUT_ARGV", "echo\nhello world\n$HOME")
+
+	require.NoError(t, run(context.Background()))
+
+	cr := commandRunOf(t, readCollection(t, outfile))
+	assert.Equal(t, []string{"echo", "hello world", "$HOME"}, cr.Cmd)
+	assert.Equal(t, "hello world $HOME\n", cr.Stdout)
+}
+
+// Shell syntax in an argument is text: no command substitution, no glob, no
+// chaining. A shell would run `id`, expand `*`, and stop at `;`.
+func TestArgvMode_ShellSyntaxIsText(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	scriptCaptureFixtureRepo(t, nil)
+	outfile := scriptCaptureRunEnv(t, "argv")
+	t.Setenv("INPUT_ARGV", "echo\n$(id)\n*\na;b\n&&\n|\n`id`")
+
+	require.NoError(t, run(context.Background()))
+
+	cr := commandRunOf(t, readCollection(t, outfile))
+	assert.Equal(t, []string{"echo", "$(id)", "*", "a;b", "&&", "|", "`id`"}, cr.Cmd)
+	assert.Equal(t, "$(id) * a;b && | `id`\n", cr.Stdout)
+}
+
+// `argv: bash / scripts/build.sh` records the script as an interpreter
+// operand, the same as `command: bash scripts/build.sh`.
+func TestArgvMode_InterpreterOperandIsCaptured(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	root := scriptCaptureFixtureRepo(t, map[string]string{"scripts/build.sh": buildScript})
+	outfile := scriptCaptureRunEnv(t, "build")
+	t.Setenv("INPUT_ARGV", "bash\nscripts/build.sh")
+
+	require.NoError(t, run(context.Background()))
+
+	cr := commandRunOf(t, readCollection(t, outfile))
+	assert.Equal(t, []string{"bash", "scripts/build.sh"}, cr.Cmd)
+	require.Len(t, cr.Scripts, 1)
+	assert.Equal(t, commandrun.RoleInterpreterOperand, cr.Scripts[0].Role)
+	wantPath, err := filepath.EvalSymlinks(filepath.Join(root, "scripts", "build.sh"))
+	require.NoError(t, err)
+	gotPath, err := filepath.EvalSymlinks(cr.Scripts[0].Path)
+	require.NoError(t, err)
+	assert.Equal(t, wantPath, gotPath)
+	assert.Equal(t, buildScript, cr.Scripts[0].Content)
+}
+
+// `argv: ./build.sh` runs the script through its shebang and records it as the
+// executable.
+func TestArgvMode_ShebangScriptIsExecutable(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	scriptCaptureFixtureRepo(t, map[string]string{"build.sh": buildScript})
+	outfile := scriptCaptureRunEnv(t, "build")
+	t.Setenv("INPUT_ARGV", "./build.sh")
+
+	require.NoError(t, run(context.Background()))
+
+	cr := commandRunOf(t, readCollection(t, outfile))
+	assert.Equal(t, []string{"./build.sh"}, cr.Cmd)
+	assert.Equal(t, "build-ran\n", cr.Stdout)
+	require.Len(t, cr.Scripts, 1)
+	assert.Equal(t, commandrun.RoleExecutable, cr.Scripts[0].Role)
+}
+
+// A relative program is found in workingdir, not in the directory the action
+// started in.
+func TestArgvMode_RelativeProgramRunsInWorkingDir(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	scriptCaptureFixtureRepo(t, map[string]string{"sub/tool.sh": "#!/bin/sh\npwd\n"})
+	outfile := scriptCaptureRunEnv(t, "argv")
+	t.Setenv("INPUT_WORKINGDIR", "sub")
+	t.Setenv("INPUT_GIT-ALLOW-SUBDIRECTORY", "true")
+	t.Setenv("INPUT_GIT_ALLOW_SUBDIRECTORY", "true")
+	t.Setenv("INPUT_ARGV", "./tool.sh")
+
+	require.NoError(t, run(context.Background()))
+
+	cr := commandRunOf(t, readCollection(t, outfile))
+	assert.Equal(t, []string{"./tool.sh"}, cr.Cmd)
+	assert.Equal(t, "sub", filepath.Base(strings.TrimSpace(cr.Stdout)))
+}
+
+// A program that does not exist, or exits non-zero, fails the step, as the
+// same command does.
+func TestArgvMode_FailuresFailTheStep(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	for name, argv := range map[string]string{
+		"not found": "no-such-program-for-cilock-argv",
+		"exit 1":    "false",
+	} {
+		t.Run(name, func(t *testing.T) {
+			scriptCaptureFixtureRepo(t, nil)
+			scriptCaptureRunEnv(t, "argv")
+			t.Setenv("INPUT_ARGV", argv)
+			require.Error(t, run(context.Background()))
+		})
+	}
+}
+
+// A one-line argv with spaces is refused before anything runs.
+func TestArgvMode_OneLineWithSpacesIsRefused(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	root := scriptCaptureFixtureRepo(t, nil)
+	scriptCaptureRunEnv(t, "argv")
+	marker := filepath.Join(root, "ran")
+	t.Setenv("INPUT_ARGV", "touch "+marker)
+
+	err := run(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "one argument per line")
+	_, statErr := os.Stat(marker)
+	assert.True(t, os.IsNotExist(statErr), "the argv ran despite being refused")
+}
+
+// The secret guard still refuses a script holding a sensitive env value, and
+// the script never runs.
+func TestArgvMode_GuardRefusesSecretInScript(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	const secret = "opaque-deploy-secret-value"
+	root := scriptCaptureFixtureRepo(t, map[string]string{
+		"deploy.sh": "#!/bin/sh\ntouch ran\ncurl -u admin:" + secret + " https://example.invalid\n",
+	})
+	scriptCaptureRunEnv(t, "deploy")
+	t.Setenv("DEPLOY_PASSWORD", secret)
+	t.Setenv("INPUT_ARGV", "sh\ndeploy.sh")
+
+	err := run(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sensitive-env:DEPLOY_PASSWORD")
+	assert.NotContains(t, err.Error(), secret)
+	_, statErr := os.Stat(filepath.Join(root, "ran"))
+	assert.True(t, os.IsNotExist(statErr), "the script ran despite the guard")
+}
+
+// The program never sees the CI OIDC request token that commandrun withholds:
+// a program on PATH logs the token it gets.
+func TestArgvMode_OIDCTokenWithheld(t *testing.T) {
+	attestation.RegisterLegacyAliases()
+	scriptCaptureFixtureRepo(t, nil)
+	outfile := scriptCaptureRunEnv(t, "argv")
+	stubs := t.TempDir()
+	log := filepath.Join(t.TempDir(), "seen.log")
+	prog := "#!/bin/sh\necho \"token=${ACTIONS_ID_TOKEN_REQUEST_TOKEN}\" >> " + log + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "logtoken"), []byte(prog), 0o700)) //nolint:gosec // test fixture
+	t.Setenv("PATH", stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const token = "request-token-the-program-must-not-see"
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", token)
+	t.Setenv("INPUT_INHERIT_CI_OIDC_CREDENTIALS", "false")
+	t.Setenv("INPUT_ARGV", "logtoken")
+
+	require.NoError(t, run(context.Background()))
+
+	commandRunOf(t, readCollection(t, outfile))
+	seen, err := os.ReadFile(log)
+	require.NoError(t, err, "the program never ran, so the test proves nothing")
+	assert.NotContains(t, string(seen), token)
+}

@@ -17,8 +17,9 @@ package config
 import "errors"
 
 var (
-	ErrNoCommandOrAction    = errors.New("one of 'command' or 'action-ref' is required")
-	ErrBothCommandAndAction = errors.New("only one of 'command' or 'action-ref' may be specified")
+	ErrNoCommandOrAction    = errors.New("one of 'command', 'argv' or 'action-ref' is required")
+	ErrBothCommandAndAction = errors.New("only one of 'command', 'argv' or 'action-ref' may be specified")
+	ErrArgvOneLine          = errors.New("'argv' takes one argument per line, but it is a single line with spaces in it: put the program and each argument on their own lines, or use 'command' for a shell command")
 	ErrNoStep               = errors.New("'step' is required")
 	ErrCommandRunWithAction = errors.New("'attestations' lists command-run, but with 'action-ref' the github-action attestor records the action and no command-run is recorded; remove command-run, or use 'command'")
 )

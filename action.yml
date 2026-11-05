@@ -9,6 +9,13 @@ inputs:
   # === Core (one of command or action-ref required) ===
   command:
     description: "Shell command to run, under sh -c. When it is a simple invocation (no shell syntax), the script it names is recorded."
+  argv:
+    description: >-
+      Program to run with no shell, one argument per line, the program first.
+      Surrounding whitespace and blank lines are dropped. The recorded command
+      is exactly this argv, so attestors that check the program (oci for
+      docker push or crane) and policies see it instead of sh -c. Use instead
+      of command.
   action-ref:
     description: "GitHub Action to wrap (owner/repo@ref or docker://image)"
   step:

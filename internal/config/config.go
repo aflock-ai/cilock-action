@@ -17,6 +17,7 @@ package config
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/aflock-ai/rookery/platformauth"
 	"github.com/aflock-ai/rookery/plugins/attestors/commandrun"
@@ -25,8 +26,12 @@ import (
 // Config holds the complete, platform-agnostic configuration for a cilock-action run.
 // It is populated by a platform-specific parser (GitHub, GitLab, or CLI).
 type Config struct {
-	// Core — one of Command or ActionRef is required
-	Command   string
+	// Core — exactly one of Command, Argv or ActionRef is required
+	Command string
+	// Argv runs a program directly, with no shell: the recorded command-run
+	// cmd is exactly this argv, so attestors that check the program (oci for
+	// docker push) and policies see it instead of sh -c.
+	Argv      []string
 	ActionRef string
 	Step      string
 
@@ -121,11 +126,23 @@ type Config struct {
 
 // Validate checks that the configuration is minimally valid.
 func (c *Config) Validate() error {
-	if c.Command == "" && c.ActionRef == "" {
+	modes := 0
+	for _, set := range []bool{c.Command != "", len(c.Argv) > 0, c.ActionRef != ""} {
+		if set {
+			modes++
+		}
+	}
+	if modes == 0 {
 		return ErrNoCommandOrAction
 	}
-	if c.Command != "" && c.ActionRef != "" {
+	if modes > 1 {
 		return ErrBothCommandAndAction
+	}
+	// `argv: docker push app:1` on one line would exec a program named
+	// "docker push app:1" and fail as not found. A program path with a space
+	// and no arguments is the rare case this refuses; command covers it.
+	if len(c.Argv) == 1 && strings.ContainsAny(c.Argv[0], " \t") {
+		return ErrArgvOneLine
 	}
 	if c.Step == "" {
 		return ErrNoStep

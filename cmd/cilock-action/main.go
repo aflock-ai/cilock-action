@@ -121,6 +121,11 @@ func runCommand(ctx context.Context, cfg *config.Config, plat platform.Platform)
 	// interpolates untrusted context (a PR title, a branch name) into that input
 	// has an injection there, and only there can it be fixed.
 	command := []string{"sh", "-c", cfg.Command}
+	// The `argv:` input runs the program with no shell in between, so the
+	// recorded cmd is the program itself.
+	if len(cfg.Argv) > 0 {
+		command = cfg.Argv
+	}
 
 	result, err := cilockattest.Run(ctx, cfg, command)
 	if err != nil {

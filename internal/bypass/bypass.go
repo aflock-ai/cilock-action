@@ -50,7 +50,7 @@ func Run(cfg *config.Config) (int, error) {
 	time.Sleep(PenaltyDelay)
 	fmt.Fprintln(os.Stderr, "cilock-action: penalty delay complete, proceeding without attestation")
 
-	if cfg.Command == "" {
+	if cfg.Command == "" && len(cfg.Argv) == 0 {
 		fmt.Fprintln(os.Stderr, "cilock-action: bypass mode active, no command to run")
 		return 0, nil
 	}
@@ -64,6 +64,9 @@ func Run(cfg *config.Config) (int, error) {
 	// does NOT extend to internal/actions, whose step bodies come from a downloaded
 	// third-party action and sit in a different trust tier.
 	cmd := exec.Command("sh", "-c", cfg.Command)
+	if len(cfg.Argv) > 0 {
+		cmd = exec.Command(cfg.Argv[0], cfg.Argv[1:]...) //nolint:gosec // G204: the workflow's own argv input, same trust as command above
+	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

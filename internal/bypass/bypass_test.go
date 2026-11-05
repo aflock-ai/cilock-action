@@ -1,6 +1,8 @@
 package bypass
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,6 +87,39 @@ func TestRun_CustomExitCode(t *testing.T) {
 	exitCode, err := Run(cfg)
 	require.NoError(t, err)
 	assert.Equal(t, 42, exitCode)
+}
+
+// Bypass runs an argv directly, like the attested path: the exit code comes
+// back, and a program that does not exist is an error, not a silent pass.
+func TestRun_Argv(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want int
+	}{
+		{[]string{"true"}, 0},
+		{[]string{"false"}, 1},
+		{[]string{"sh", "-c", "exit 42"}, 42},
+	} {
+		code, err := Run(&config.Config{Argv: tc.argv})
+		require.NoError(t, err, "%q", tc.argv)
+		assert.Equal(t, tc.want, code, "%q", tc.argv)
+	}
+
+	code, err := Run(&config.Config{Argv: []string{"no-such-program-for-cilock-bypass"}})
+	require.Error(t, err)
+	assert.Equal(t, 1, code)
+}
+
+// Bypass hands each argv element to the program as one argument, with no shell
+// expansion, so a `;` or `$HOME` stays text.
+func TestRun_ArgvIsNotAShell(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "args")
+	code, err := Run(&config.Config{Argv: []string{"sh", "-c", `printf '%s|' "$@" > "$0"`, out, "a b", "x;y", "$HOME"}})
+	require.NoError(t, err)
+	require.Equal(t, 0, code)
+	got, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "a b|x;y|$HOME|", string(got))
 }
 
 func TestRun_WithWorkingDir(t *testing.T) {

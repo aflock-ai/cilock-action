@@ -43,6 +43,37 @@ func TestValidate_BothCommandAndAction(t *testing.T) {
 	assert.ErrorIs(t, err, ErrBothCommandAndAction)
 }
 
+func TestValidate_ArgvAlone(t *testing.T) {
+	c := &Config{Argv: []string{"docker", "push", "example/app:1"}, Step: "push"}
+	require.NoError(t, c.Validate())
+}
+
+// Exactly one way to say what runs: argv with command or with action-ref is
+// refused rather than one of them being silently dropped.
+func TestValidate_ArgvWithAnotherMode(t *testing.T) {
+	for name, c := range map[string]*Config{
+		"argv and command":    {Argv: []string{"true"}, Command: "true", Step: "s"},
+		"argv and action-ref": {Argv: []string{"true"}, ActionRef: "actions/checkout@v4", Step: "s"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorIs(t, c.Validate(), ErrBothCommandAndAction)
+		})
+	}
+}
+
+// `argv: docker push app:1` written on one line is refused with a message that
+// says how to fix it, instead of failing later as "executable file not found".
+// A one-line argv without spaces (a program with no arguments) is fine.
+func TestValidate_ArgvOnOneLine(t *testing.T) {
+	err := (&Config{Argv: []string{"docker push app:1"}, Step: "s"}).Validate()
+	require.ErrorIs(t, err, ErrArgvOneLine)
+	assert.Contains(t, err.Error(), "one argument per line")
+
+	for _, argv := range [][]string{{"make"}, {"./build.sh"}, {"docker", "push", "app:1"}} {
+		assert.NoError(t, (&Config{Argv: argv, Step: "s"}).Validate(), "%q", argv)
+	}
+}
+
 func TestValidate_NoStep(t *testing.T) {
 	c := &Config{
 		Command: "go test ./...",

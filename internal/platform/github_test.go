@@ -6,13 +6,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/aflock-ai/cilock-action/internal/config"
 )
 
 // clearAllGitHubInputs ensures no INPUT_* vars leak between tests.
 func clearAllGitHubInputs(t *testing.T) {
 	t.Helper()
 	inputs := []string{
-		"INPUT_COMMAND", "INPUT_ACTION_REF", "INPUT_STEP",
+		"INPUT_COMMAND", "INPUT_ARGV", "INPUT_ACTION_REF", "INPUT_STEP",
 		"INPUT_VERSION", "INPUT_CILOCK_BINARY_URL",
 		"INPUT_OUTFILE", "INPUT_WORKINGDIR", "INPUT_TRACE",
 		"INPUT_ATTESTATIONS", "INPUT_HASHES", "INPUT_SUBJECTS",
@@ -135,6 +137,32 @@ func TestParseGitHub_Subjects(t *testing.T) {
 		"aws:account:123456789012",
 		"binary=sha256:deadbeef",
 	}, cfg.Subjects)
+}
+
+// One argument per line; an argument keeps its inner spaces, and the
+// indentation, CRLF endings and blank lines of a YAML block scalar are dropped.
+func TestParseGitHub_Argv(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "push")
+	t.Setenv("INPUT_ARGV", "buildah\n  push \n\n--digestfile\r\nhello world\n")
+
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"buildah", "push", "--digestfile", "hello world"}, cfg.Argv)
+	assert.Empty(t, cfg.Command)
+}
+
+// An argv of only blank lines is no argv at all, so validation reports that
+// nothing was given to run rather than exec'ing an empty program name.
+func TestParseGitHub_ArgvBlankIsUnset(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "push")
+	t.Setenv("INPUT_ARGV", "  \n\r\n\t\n")
+
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.Nil(t, cfg.Argv)
+	assert.ErrorIs(t, cfg.Validate(), config.ErrNoCommandOrAction)
 }
 
 func TestParseGitHub_Subjects_Empty(t *testing.T) {
