@@ -37,6 +37,7 @@ import (
 	// prod-realistic benchmark dataset (test-results, govulncheck, go-build).
 	_ "github.com/aflock-ai/rookery/plugins/attestors/go-build"
 	_ "github.com/aflock-ai/rookery/plugins/attestors/govulncheck"
+	_ "github.com/aflock-ai/rookery/plugins/attestors/maven"
 	_ "github.com/aflock-ai/rookery/plugins/attestors/test-results"
 
 	"github.com/aflock-ai/cilock-action/internal/actions"

@@ -594,3 +594,12 @@ func TestWriteOutputs_EmptyResult(t *testing.T) {
 	err := writeOutputs(platform.PlatformGitHub, result)
 	require.NoError(t, err)
 }
+
+// TestMavenAttestorLinked: a Maven build step lists `maven` in attestations:,
+// as it does with the cilock CLI. The attestor exists only if this binary
+// imports it, and the cicd preset does not.
+func TestMavenAttestorLinked(t *testing.T) {
+	if _, ok := attestation.FactoryByName("maven"); !ok {
+		t.Fatal(`the maven attestor is not linked: attestations: "maven" would be unknown`)
+	}
+}

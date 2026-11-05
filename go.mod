@@ -11,6 +11,7 @@ require (
 	github.com/aflock-ai/rookery/plugins/attestors/go-build v0.0.0
 	github.com/aflock-ai/rookery/plugins/attestors/govulncheck v0.0.0
 	github.com/aflock-ai/rookery/plugins/attestors/material v0.1.0
+	github.com/aflock-ai/rookery/plugins/attestors/maven v0.0.0
 	github.com/aflock-ai/rookery/plugins/attestors/platform v0.0.0
 	github.com/aflock-ai/rookery/plugins/attestors/product v0.0.0
 	github.com/aflock-ai/rookery/plugins/attestors/test-results v0.0.0
@@ -236,6 +237,8 @@ replace github.com/aflock-ai/rookery/presets/cicd => ../rookery/presets/cicd
 replace github.com/aflock-ai/rookery/plugins/attestors/go-build => ../rookery/plugins/attestors/go-build
 
 replace github.com/aflock-ai/rookery/plugins/attestors/govulncheck => ../rookery/plugins/attestors/govulncheck
+
+replace github.com/aflock-ai/rookery/plugins/attestors/maven => ../rookery/plugins/attestors/maven
 
 replace github.com/aflock-ai/rookery/plugins/attestors/test-results => ../rookery/plugins/attestors/test-results
 

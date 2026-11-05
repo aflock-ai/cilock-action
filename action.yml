@@ -62,7 +62,7 @@ inputs:
       runs if a body contains the value of a sensitive environment variable or
       a known credential shape (ghp_, github_pat_, AKIA..., ASIA..., xox?-, xapp-, a private
       key). Pass secrets through `env:` and reference them as `$NAME`. A secret
-      inlined with `${{ secrets.X }}` is caught only when it has a known
+      inlined as a secrets.X expression is caught only when it has a known
       credential shape; an opaque one inlined that way is recorded. Use
       `identity` for a step that must inline one.
     default: "content"
