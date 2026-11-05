@@ -40,7 +40,13 @@ inputs:
 
   # === Attestation ===
   attestations:
-    description: "Attestor list, separated by spaces or commas"
+    description: >-
+      Attestor list, separated by spaces or commas. `maven` records the pom.xml
+      as declared: groupId, artifactId, version and the dependencies listed in
+      that file, read as text. It does not resolve a parent POM, an imported
+      BOM, dependencyManagement or a property such as a version placeholder, so
+      an inherited or managed version is recorded empty or as the literal
+      placeholder, and transitive dependencies are not recorded
     default: "environment git github"
   outfile:
     description: "Output file for signed envelope"
