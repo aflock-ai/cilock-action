@@ -29,7 +29,7 @@ All configuration uses `CILOCK_*` environment variables:
 |----------|-------------|---------|
 | `CILOCK_STEP` | Step name (required) | |
 | `CILOCK_COMMAND` | Shell command to run (required) | |
-| `CILOCK_ACTION_BASE_URL` | https:// directory of your mirror holding `<version>/cilock-action_<os>_<arch>.tar.gz` and `<version>/checksums.txt` (required; the job stops without it) | |
+| `CILOCK_ACTION_BASE_URL` | https:// directory of your mirror (required; the job stops without it). For an exact tag the job first fetches `<version>/cilock_action-<ver>-<os>-<arch>.tar.gz` and its `.sha256`, the layout the release fan-out publishes at `cilock.dev/dl/<tag>/`; otherwise, and for `latest`, `<version>/cilock-action_<os>_<arch>.tar.gz` and `<version>/checksums.txt`. | |
 | `CILOCK_VERSION` | Release directory under the base URL | `latest` |
 | `CILOCK_ATTESTATIONS` | Attestor list, separated by spaces or commas | `environment git gitlab` |
 | `CILOCK_ENABLE_ARCHIVISTA` | Store attestations in Archivista. Set but empty (an unset `$VAR`) is refused | `true` |

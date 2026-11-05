@@ -41,7 +41,7 @@
       case "${CILOCK_ACTION_BASE_URL:-}" in
         https://?*) ;;
         *)
-          echo "CILOCK_ACTION_BASE_URL must be an https:// URL of a directory holding <version>/cilock-action_<os>_<arch>.tar.gz and <version>/checksums.txt (got: '${CILOCK_ACTION_BASE_URL:-}')" >&2
+          echo "CILOCK_ACTION_BASE_URL must be an https:// URL of a directory holding <version>/cilock_action-<ver>-<os>-<arch>.tar.gz and its .sha256 (the release fan-out's layout), or <version>/cilock-action_<os>_<arch>.tar.gz and <version>/checksums.txt (got: '${CILOCK_ACTION_BASE_URL:-}')" >&2
           exit 1
           ;;
       esac
@@ -64,17 +64,36 @@
           ;;
       esac
 
-      # Download the cilock-action release tarball + verify its sha256
-      # against the checksums.txt published in the same release.
-      ASSET="cilock-action_${OS}_${ARCH}.tar.gz"
+      # Download the cilock-action archive and verify its sha256. For an exact
+      # tag, the release fan-out's layout comes first (cilock.dev/dl/<tag>/:
+      # cilock_action-<ver>-<os>-<arch>.tar.gz beside its .sha256); a mirror of
+      # the older GitHub-release layout (cilock-action_<os>_<arch>.tar.gz and
+      # checksums.txt) is the fallback, and the only layout "latest" has.
       BASE_URL="${CILOCK_ACTION_BASE_URL%/}/${CILOCK_VERSION}"
-      echo "Downloading cilock-action from ${BASE_URL}/${ASSET}"
-      curl -fsSL -o "/tmp/${ASSET}" "${BASE_URL}/${ASSET}"
-      curl -fsSL -o /tmp/cilock-checksums.txt "${BASE_URL}/checksums.txt"
+      ASSET=""
+      case "${CILOCK_VERSION}" in
+        v[0-9]*.[0-9]*.[0-9]*)
+          ASSET="cilock_action-${CILOCK_VERSION#v}-${OS}-${ARCH}.tar.gz"
+          echo "Downloading cilock-action from ${BASE_URL}/${ASSET}"
+          if curl -fsSL -o "/tmp/${ASSET}" "${BASE_URL}/${ASSET}" &&
+             curl -fsSL -o /tmp/cilock-checksums.txt "${BASE_URL}/${ASSET}.sha256"; then :; else
+            echo "${BASE_URL}/${ASSET} not found; trying the GitHub-release layout"
+            ASSET=""
+          fi
+          ;;
+      esac
+      if [ -z "${ASSET}" ]; then
+        ASSET="cilock-action_${OS}_${ARCH}.tar.gz"
+        echo "Downloading cilock-action from ${BASE_URL}/${ASSET}"
+        curl -fsSL -o "/tmp/${ASSET}" "${BASE_URL}/${ASSET}"
+        curl -fsSL -o /tmp/cilock-checksums.txt "${BASE_URL}/checksums.txt"
+      fi
       (cd /tmp && grep " ${ASSET}\$" cilock-checksums.txt | sha256sum -c -)
       tar -xzf "/tmp/${ASSET}" -C /usr/local/bin cilock-action
       chmod +x /usr/local/bin/cilock-action
-      echo "cilock-action installed: $(cilock-action --version 2>&1 || true)"
+      # No "cilock-action --version" here: the binary reads no flags, so any
+      # invocation is a full run of CILOCK_COMMAND, which belongs to script:.
+      echo "cilock-action installed from ${BASE_URL}/${ASSET}"
   script:
     - cilock-action
   artifacts:

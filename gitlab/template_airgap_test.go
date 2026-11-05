@@ -94,11 +94,14 @@ func runLegacySetup(t *testing.T, env ...string) (string, string, error) {
 	bin, logDir := t.TempDir(), t.TempDir()
 	log := filepath.Join(logDir, "curl.log")
 	for name, body := range map[string]string{
-		"curl":      "#!/bin/sh\necho \"$@\" >> " + log + "\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n: > \"$out\"\n",
+		// CURL_FAIL, when set, makes every URL containing it fail the way
+		// curl -f does on a 404 (exit 22, no file).
+		"curl":      "#!/bin/sh\necho \"$@\" >> " + log + "\nfor a in \"$@\"; do case \"$a\" in *\"${CURL_FAIL:-\\0}\"*) [ -n \"${CURL_FAIL:-}\" ] && exit 22 ;; esac; done\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n: > \"$out\"\n",
 		"sha256sum": "#!/bin/sh\nexit 0\n",
-		"tar":       "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -C ] && d=$2; shift; done\nprintf '#!/bin/sh\\necho v\\n' > \"$d/cilock-action\"\n",
-		"grep":      "#!/bin/sh\nexit 0\n",
-		"uname":     "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
+		// The installed stub records every run: the setup must never run it.
+		"tar":   "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -C ] && d=$2; shift; done\nprintf '#!/bin/sh\\necho ran >> " + log + ".ran\\n' > \"$d/cilock-action\"\n",
+		"grep":  "#!/bin/sh\nexit 0\n",
+		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
@@ -112,6 +115,9 @@ func runLegacySetup(t *testing.T, env ...string) (string, string, error) {
 	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "CILOCK_VERSION=v1.2.3"}, env...)
 	out, err := cmd.CombinedOutput()
 	logged, _ := os.ReadFile(log)
+	if ran, _ := os.ReadFile(log + ".ran"); len(ran) > 0 {
+		t.Errorf("the setup ran cilock-action, which runs CILOCK_COMMAND (main.go reads no flags): %q", ran)
+	}
 	return string(out), string(logged), err
 }
 
@@ -141,7 +147,7 @@ func TestLegacyTemplateDownloadsOnlyFromTheConfiguredBase(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSpace(logged), "\n")
 		if len(lines) != 2 {
-			t.Fatalf("want 2 fetches (asset, checksums), got %q", logged)
+			t.Fatalf("want 2 fetches (archive, sha256), got %q", logged)
 		}
 		for _, l := range lines {
 			if !strings.Contains(l, "https://mirror.corp.internal/cilock-action/v1.2.3/") {
@@ -153,5 +159,50 @@ func TestLegacyTemplateDownloadsOnlyFromTheConfiguredBase(t *testing.T) {
 		if out, _, err := runLegacySetup(t, "CILOCK_ACTION_BASE_URL="+bad); err == nil {
 			t.Errorf("base %q accepted:\n%s", bad, out)
 		}
+	}
+}
+
+// The release fan-out publishes cilock_action-<ver>-<os>-<arch>.tar.gz with a
+// .sha256 beside it (cilock.dev/dl/<tag>/). A mirror of that layout is used
+// first for an exact tag; a mirror of the older GitHub-release layout
+// (cilock-action_<os>_<arch>.tar.gz + checksums.txt) still works.
+func TestLegacyTemplatePrefersTheFanOutLayoutAndFallsBack(t *testing.T) {
+	base := "CILOCK_ACTION_BASE_URL=https://mirror.corp.internal/cilock-action"
+	out, logged, err := runLegacySetup(t, base)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"/v1.2.3/cilock_action-1.2.3-linux-amd64.tar.gz", "/v1.2.3/cilock_action-1.2.3-linux-amd64.tar.gz.sha256"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("fan-out layout: no fetch of %s in %q", want, logged)
+		}
+	}
+	if strings.Contains(logged, "/v1.2.3/checksums.txt") {
+		t.Errorf("fan-out layout found, yet the legacy checksums were fetched: %q", logged)
+	}
+
+	out, logged, err = runLegacySetup(t, base, "CURL_FAIL=cilock_action-")
+	if err != nil {
+		t.Fatalf("fallback: %v\n%s", err, out)
+	}
+	for _, want := range []string{"/v1.2.3/cilock-action_linux_amd64.tar.gz", "/v1.2.3/checksums.txt"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("legacy fallback: no fetch of %s in %q", want, logged)
+		}
+	}
+
+	// latest names no version to build the fan-out file name from.
+	out, logged, err = runLegacySetup(t, base, "CILOCK_VERSION=latest")
+	if err != nil {
+		t.Fatalf("latest: %v\n%s", err, out)
+	}
+	if strings.Contains(logged, "cilock_action-") || !strings.Contains(logged, "/latest/cilock-action_linux_amd64.tar.gz") {
+		t.Errorf("latest: want only the legacy layout, got %q", logged)
+	}
+
+	// Neither layout present: fail, naming both.
+	out, _, err = runLegacySetup(t, base, "CURL_FAIL=cilock")
+	if err == nil {
+		t.Fatalf("succeeded with nothing to download:\n%s", out)
 	}
 }
