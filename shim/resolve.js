@@ -52,29 +52,103 @@ function resolveAsset(platform, arch) {
   return { goos, goarch, assetName: `cilock-action_${goos}_${goarch}.tar.gz` };
 }
 
-// resolveBaseURL maps the version input / GITHUB_ACTION_REF to a GitHub
-// release download base URL.
-//
-// Only full release tags (vX.Y.Z, including pre-releases like v1.0.5-rc14)
-// have a GitHub Release of their own. Everything else — "latest", branch
-// refs (main, dev), full commit-SHA pins, and the floating major/minor
-// alias tags (v1, v2, v1.0) — has NO release attached, so a
-// releases/download/<ref>/ URL would 404. All of those resolve to the
-// latest release instead.
-function resolveBaseURL(rawVersion) {
-  const v = (rawVersion || "").trim();
+// DL is where the release fan-out publishes the cilock-action binaries, each
+// one source- and build-attested and verified like cilock's
+// (.github/workflows/release-fanout.yml).
+const DL = "https://cilock.dev/dl";
 
-  if (/^v?\d+\.\d+\.\d+/.test(v)) {
-    const tag = `v${v.replace(/^v/, "")}`;
+// TAG_RE is a release tag: vX.Y.Z with an optional prerelease, leading v optional.
+const TAG_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)$/;
+
+// exactTag returns the vX.Y.Z tag v names, or null for a branch, a floating
+// alias (v4, v4.6), a commit SHA or anything else.
+function exactTag(v) {
+  const m = TAG_RE.exec((v || "").trim());
+  return m ? `v${m[1]}` : null;
+}
+
+// dlAssetName is the fan-out's archive name. The underscore keeps it out of
+// the fan-out's cilock-* globs.
+function dlAssetName(tag, goos, goarch) {
+  return `cilock_action-${tag.slice(1)}-${goos}-${goarch}.tar.gz`;
+}
+
+// parseStamp validates shim/release.json, which jade release mirror writes
+// into the public repo's commit for a release: the tag and the sha256 of the
+// binary for every supported platform, read from the fan-out's manifest. It
+// throws on anything malformed: a stamp that is present but unreadable must
+// never degrade to an unpinned download.
+function parseStamp(text) {
+  const fail = (why) => {
+    throw new Error(`shim/release.json is not a valid release stamp: ${why}`);
+  };
+  let s;
+  try {
+    s = JSON.parse(text);
+  } catch (e) {
+    fail(e.message);
+  }
+  if (!s || typeof s !== "object" || Array.isArray(s)) fail("not an object");
+  if (s.schema !== 1) fail(`schema ${JSON.stringify(s.schema)}, want 1`);
+  const tag = exactTag(s.version);
+  if (!tag || tag !== s.version) fail(`version ${JSON.stringify(s.version)} is not a vX.Y.Z tag`);
+  if (!s.sha256 || typeof s.sha256 !== "object") fail("no sha256 map");
+  const sha256 = {};
+  for (const t of SUPPORTED_TARGETS) {
+    if (typeof s.sha256[t] !== "string" || !/^[0-9a-f]{64}$/.test(s.sha256[t])) {
+      fail(`no lowercase hex sha256 for ${t}`);
+    }
+    sha256[t] = s.sha256[t];
+  }
+  return { tag, sha256 };
+}
+
+// resolveSource decides which binary to download and what to verify it with.
+//
+//   - A stamped copy (a mirrored release commit, reached by its tag, the vN
+//     alias, main or a commit SHA) downloads its own release and verifies it
+//     against the digest in the commit. Nothing the server says can change
+//     what runs, so pinning the commit pins the binary.
+//   - An explicit version (or, unstamped, an exact tag ref) downloads that
+//     release from cilock.dev and verifies it against its .sha256 sidecar,
+//     with the GitHub release as the fallback for releases cut before the
+//     fan-out built cilock-action.
+//   - "latest" is resolved by the caller through the manifest.
+//   - An unstamped copy with no release to name refuses: it used to take
+//     the latest release, so a pinned SHA ran whatever was newest.
+function resolveSource({ stamp, version, actionRef, goos, goarch }) {
+  const v = (version || "").trim();
+  if (stamp && (v === "" || exactTag(v) === stamp.tag)) {
+    const assetName = dlAssetName(stamp.tag, goos, goarch);
     return {
-      tag,
-      baseURL: `https://github.com/${REPO}/releases/download/${tag}`,
+      tag: stamp.tag,
+      assetName,
+      url: `${DL}/${stamp.tag}/${assetName}`,
+      sha256: stamp.sha256[`${goos}/${goarch}`],
     };
   }
-
+  if (v === "latest") return { latest: true, manifestURL: `${DL}/manifest.json` };
+  if (v !== "" && !exactTag(v)) {
+    throw new Error(`version ${JSON.stringify(v)} is not a release tag (vX.Y.Z) or "latest"`);
+  }
+  const tag = exactTag(v) || exactTag(actionRef);
+  if (!tag) {
+    throw new Error(
+      `this copy of cilock-action has no release stamp (shim/release.json), so the ref ${JSON.stringify(actionRef || "")} ` +
+        `names no binary. Use a released action (a vX.Y.Z tag, the major alias, main or a commit of aflock-ai/cilock-action), ` +
+        `or set version: vX.Y.Z.`,
+    );
+  }
+  const assetName = dlAssetName(tag, goos, goarch);
+  const url = `${DL}/${tag}/${assetName}`;
+  const legacyName = `cilock-action_${goos}_${goarch}.tar.gz`;
+  const gh = `https://github.com/${REPO}/releases/download/${tag}`;
   return {
-    tag: "latest",
-    baseURL: `https://github.com/${REPO}/releases/latest/download`,
+    tag,
+    assetName,
+    url,
+    sha256URL: `${url}.sha256`,
+    legacy: { url: `${gh}/${legacyName}`, checksumsURL: `${gh}/checksums.txt`, assetName: legacyName },
   };
 }
 
@@ -94,6 +168,9 @@ function parseChecksums(text, assetName) {
 module.exports = {
   SUPPORTED_TARGETS,
   resolveAsset,
-  resolveBaseURL,
+  exactTag,
+  dlAssetName,
+  parseStamp,
+  resolveSource,
   parseChecksums,
 };

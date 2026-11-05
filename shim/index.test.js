@@ -14,10 +14,12 @@ const path = require("node:path");
 
 const toolkit = require("./toolkit");
 const { run } = require("./index");
-const { resolveAsset } = require("./resolve");
+const { resolveAsset, dlAssetName } = require("./resolve");
+const { HTTPError } = require("./download");
 
 const ENV_KEYS = [
   "RUNNER_TEMP",
+  "GITHUB_ACTION_REF",
   "INPUT_VERSION",
   "INPUT_CILOCK-BINARY-URL",
   "GITHUB_OUTPUT",
@@ -70,10 +72,13 @@ function fakeCore() {
   };
 }
 
-// releaseFixture writes a tar.gz holding a `cilock-action` shell script plus
-// a checksums.txt, and returns a fake downloadTool serving them by URL suffix.
-function releaseFixture(script, { corruptChecksum = false } = {}) {
-  const { assetName } = resolveAsset(process.platform, process.arch);
+// releaseFixture writes a tar.gz holding a `cilock-action` shell script, the
+// cilock.dev .sha256 sidecar and the legacy GitHub checksums.txt, and returns
+// a fake downloadTool serving them by URL. dlMissing makes every cilock.dev
+// URL a 404, as for a release that predates the fan-out's cilock_action build.
+function releaseFixture(script, { corruptChecksum = false, tag = "v1.2.3", dlMissing = false } = {}) {
+  const { assetName, goos, goarch } = resolveAsset(process.platform, process.arch);
+  const dlName = dlAssetName(tag, goos, goarch);
   const src = path.join(tmp, "src");
   fs.mkdirSync(src);
   fs.writeFileSync(path.join(src, "cilock-action"), script);
@@ -86,14 +91,52 @@ function releaseFixture(script, { corruptChecksum = false } = {}) {
   if (corruptChecksum) digest = "0".repeat(64);
   const checksums = path.join(tmp, "checksums.txt");
   fs.writeFileSync(checksums, `${digest}  ${assetName}\n`);
+  const sidecar = path.join(tmp, "sidecar.sha256");
+  fs.writeFileSync(sidecar, `${"e".repeat(64)}  ${dlName}.other\n${digest}  ${dlName}\n`);
+  const dl = `https://cilock.dev/dl/${tag}/`;
+  const gh = `https://github.com/aflock-ai/cilock-action/releases/download/${tag}/`;
   const urls = [];
   const downloadTool = async (url) => {
     urls.push(url);
-    if (url.endsWith(`/${assetName}`)) return archive;
-    if (url.endsWith("/checksums.txt")) return checksums;
+    if (url.startsWith(dl) && dlMissing) throw new HTTPError(404);
+    if (url === dl + dlName) return archive;
+    if (url === dl + dlName + ".sha256") return sidecar;
+    if (url === gh + assetName) return archive;
+    if (url === gh + "checksums.txt") return checksums;
     throw new Error(`unexpected url ${url}`);
   };
-  return { assetName, archive, checksums, urls, downloadTool, digest };
+  return { assetName, dlName, archive, checksums, sidecar, urls, downloadTool, digest, goos, goarch };
+}
+
+// stampFile writes a shim/release.json the way the mirror does, pinning this
+// platform to digest (the other three get a digest nothing matches).
+function stampFile(tag, goos, goarch, digest) {
+  const sha256 = {};
+  for (const t of ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"]) sha256[t] = "f".repeat(64);
+  sha256[`${goos}/${goarch}`] = digest;
+  const p = path.join(tmp, "release.json");
+  fs.writeFileSync(p, JSON.stringify({ schema: 1, version: tag, sha256 }));
+  return p;
+}
+
+function neverRuns() {
+  const seen = { extracted: false, executed: false };
+  return {
+    seen,
+    tc: (downloadTool) => ({
+      downloadTool,
+      extractTar: async () => {
+        seen.extracted = true;
+        return tmp;
+      },
+    }),
+    exec: {
+      exec: async () => {
+        seen.executed = true;
+        return 0;
+      },
+    },
+  };
 }
 
 // --- checksum ------------------------------------------------------------
@@ -129,14 +172,113 @@ test("a checksum mismatch refuses before anything is extracted or executed", asy
     .update(fs.readFileSync(fx.archive))
     .digest("hex");
   assert.deepEqual(calls.failed, [
-    `sha256 mismatch for ${fx.assetName}: expected ${"0".repeat(64)}, got ${got}`,
+    `sha256 mismatch for ${fx.dlName}: expected ${"0".repeat(64)}, got ${got}`,
   ]);
   assert.equal(extracted, false, "a mismatched archive must not be extracted");
   assert.equal(executed, false, "a mismatched archive must not be executed");
   assert.equal(fs.existsSync(marker), false);
   assert.deepEqual(fx.urls, [
-    `https://github.com/aflock-ai/cilock-action/releases/download/v1.2.3/${fx.assetName}`,
-    "https://github.com/aflock-ai/cilock-action/releases/download/v1.2.3/checksums.txt",
+    `https://cilock.dev/dl/v1.2.3/${fx.dlName}`,
+    `https://cilock.dev/dl/v1.2.3/${fx.dlName}.sha256`,
+  ]);
+});
+
+// --- pinning -------------------------------------------------------------
+
+test("a stamped copy verifies against the digest in the commit and fetches no checksum", async () => {
+  process.env.GITHUB_ACTION_REF = "692973e3d937129bcbf40652eb9f2f61becf3332";
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n", { tag: "v4.9.0" });
+  const stampPath = stampFile("v4.9.0", fx.goos, fx.goarch, fx.digest);
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: { ...r.tc(fx.downloadTool), extractTar: async () => tmp }, exec: r.exec, stampPath });
+  assert.deepEqual(calls.failed, []);
+  assert.deepEqual(fx.urls, [`https://cilock.dev/dl/v4.9.0/${fx.dlName}`]);
+  assert.ok(calls.info.includes(`sha256 verified: ${fx.digest} (pinned by this commit's release stamp)`), calls.info.join("\n"));
+  assert.equal(r.seen.executed, true);
+});
+
+test("a stamped copy refuses bytes that differ from its digest, even when the server's sidecar agrees", async () => {
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n", { tag: "v4.9.0" });
+  const stampPath = stampFile("v4.9.0", fx.goos, fx.goarch, "0".repeat(64));
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: r.tc(fx.downloadTool), exec: r.exec, stampPath });
+  assert.deepEqual(calls.failed, [
+    `sha256 mismatch for ${fx.dlName}: this commit pins ${"0".repeat(64)}, the download is ${fx.digest}`,
+  ]);
+  assert.deepEqual(fx.urls, [`https://cilock.dev/dl/v4.9.0/${fx.dlName}`]);
+  assert.equal(r.seen.extracted, false);
+  assert.equal(r.seen.executed, false);
+});
+
+test("a malformed stamp fails the step before any download", async () => {
+  const stampPath = path.join(tmp, "release.json");
+  fs.writeFileSync(stampPath, "{\"schema\":1}");
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n");
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: r.tc(fx.downloadTool), exec: r.exec, stampPath });
+  assert.equal(calls.failed.length, 1);
+  assert.match(calls.failed[0], /release stamp/);
+  assert.deepEqual(fx.urls, []);
+});
+
+test("an unstamped copy with no release ref refuses instead of downloading latest", async () => {
+  process.env.GITHUB_ACTION_REF = "main";
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n");
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: r.tc(fx.downloadTool), exec: r.exec, stampPath: path.join(tmp, "absent.json") });
+  assert.equal(calls.failed.length, 1);
+  assert.match(calls.failed[0], /no release stamp/);
+  assert.deepEqual(fx.urls, []);
+  assert.equal(r.seen.executed, false);
+});
+
+test("a release that predates cilock.dev falls back to its GitHub release and checksums.txt", async () => {
+  process.env.INPUT_VERSION = "v4.6.2";
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n", { tag: "v4.6.2", dlMissing: true });
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: { ...r.tc(fx.downloadTool), extractTar: async () => tmp }, exec: r.exec, stampPath: path.join(tmp, "absent.json") });
+  assert.deepEqual(calls.failed, []);
+  assert.deepEqual(fx.urls, [
+    `https://cilock.dev/dl/v4.6.2/${fx.dlName}`,
+    `https://github.com/aflock-ai/cilock-action/releases/download/v4.6.2/${fx.assetName}`,
+    "https://github.com/aflock-ai/cilock-action/releases/download/v4.6.2/checksums.txt",
+  ]);
+  assert.equal(r.seen.executed, true);
+});
+
+test("a cilock.dev failure other than 404 is not papered over by the GitHub fallback", async () => {
+  process.env.INPUT_VERSION = "v4.6.2";
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n", { tag: "v4.6.2" });
+  const downloadTool = async (url) => {
+    fx.urls.push(url);
+    throw new HTTPError(503);
+  };
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: r.tc(downloadTool), exec: r.exec, stampPath: path.join(tmp, "absent.json") });
+  assert.deepEqual(calls.failed, ["Unexpected HTTP response: 503"]);
+  assert.deepEqual(fx.urls, [`https://cilock.dev/dl/v4.6.2/${fx.dlName}`]);
+});
+
+test("version latest resolves through the cilock.dev manifest, then verifies that release's sidecar", async () => {
+  process.env.INPUT_VERSION = "latest";
+  const fx = releaseFixture("#!/bin/sh\nexit 0\n", { tag: "v4.9.0" });
+  const manifest = path.join(tmp, "manifest.json");
+  fs.writeFileSync(manifest, JSON.stringify({ schema: 1, latest: "v4.9.0", versions: [] }));
+  const downloadTool = async (url) => (url === "https://cilock.dev/dl/manifest.json" ? (fx.urls.push(url), manifest) : fx.downloadTool(url));
+  const { calls, core } = fakeCore();
+  const r = neverRuns();
+  await run({ core, tc: { ...r.tc(downloadTool), extractTar: async () => tmp }, exec: r.exec, stampPath: path.join(tmp, "absent.json") });
+  assert.deepEqual(calls.failed, []);
+  assert.deepEqual(fx.urls, [
+    "https://cilock.dev/dl/manifest.json",
+    `https://cilock.dev/dl/v4.9.0/${fx.dlName}`,
+    `https://cilock.dev/dl/v4.9.0/${fx.dlName}.sha256`,
   ]);
 });
 
@@ -149,7 +291,7 @@ function runRelease(fx, env = {}) {
     const toolkit = require("./toolkit");
     const { run } = require("./index");
     const downloadTool = async (url) =>
-      url.endsWith("/checksums.txt") ? ${JSON.stringify(fx.checksums)} : ${JSON.stringify(fx.archive)};
+      url.endsWith(".sha256") ? ${JSON.stringify(fx.sidecar)} : ${JSON.stringify(fx.archive)};
     run({ core: toolkit.core, tc: { ...toolkit.tc, downloadTool }, exec: toolkit.exec });
   `;
   return node(script, { INPUT_VERSION: "v1.2.3", ...env });
@@ -237,5 +379,31 @@ test("the shim's node exits when a grandchild keeps the pipes open", () => {
     try {
       process.kill(Number(fs.readFileSync(pidFile, "utf8")));
     } catch {}
+  }
+});
+
+// Codex on #17222: a manifest with no usable latest re-resolved as an empty
+// version, which picked the stamp (or an exact-tag ref) and ran a release the
+// user did not ask for. latest must name a release tag or the step fails.
+test("version latest refuses a manifest that names no release, stamped or not", async () => {
+  process.env.INPUT_VERSION = "latest";
+  process.env.GITHUB_ACTION_REF = "v4.6.2";
+  for (const body of [{}, { latest: "" }, { latest: "main" }, { latest: 4 }, null]) {
+    for (const stamped of [true, false]) {
+      const fx = releaseFixture("#!/bin/sh\nexit 0\n", { tag: "v4.9.0" });
+      const manifest = path.join(tmp, "manifest.json");
+      fs.writeFileSync(manifest, JSON.stringify(body));
+      const downloadTool = async (url) => (url === "https://cilock.dev/dl/manifest.json" ? (fx.urls.push(url), manifest) : fx.downloadTool(url));
+      const stampPath = stamped ? stampFile("v4.9.0", fx.goos, fx.goarch, fx.digest) : path.join(tmp, "absent.json");
+      const { calls, core } = fakeCore();
+      const r = neverRuns();
+      await run({ core, tc: r.tc(downloadTool), exec: r.exec, stampPath });
+      const what = JSON.stringify({ body, stamped });
+      assert.equal(calls.failed.length, 1, what);
+      assert.match(calls.failed[0], /names no release tag/, what);
+      assert.deepEqual(fx.urls, ["https://cilock.dev/dl/manifest.json"], what);
+      assert.equal(r.seen.executed, false, what);
+      fs.rmSync(path.join(tmp, "src"), { recursive: true, force: true });
+    }
   }
 });

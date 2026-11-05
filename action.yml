@@ -32,7 +32,7 @@ inputs:
 
   # === Binary ===
   version:
-    description: "cilock-action version (default: matches action tag)"
+    description: "Release to run (vX.Y.Z or latest). Unset: the release this action commit was mirrored from, verified against the sha256 the commit carries (shim/release.json)"
   cilock-binary-url:
     description: "URL of a pre-built cilock-action binary (not the cilock CLI); the shim runs it with no arguments and it reads INPUT_* itself. You own its integrity: no checksum is checked"
   cilock-args:

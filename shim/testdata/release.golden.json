@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "v4.9.0",
+  "sha256": {
+    "darwin/amd64": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "darwin/arm64": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "linux/amd64": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "linux/arm64": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}
