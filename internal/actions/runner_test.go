@@ -153,7 +153,7 @@ func TestRunner_DepthPropagation(t *testing.T) {
 	// Simulate depth increment
 	r.depth = maxCompositeDepth
 	// At max depth, runCompositeUses should fail
-	err := r.runCompositeUses(context.Background(), CompositeStep{Uses: "actions/checkout@v4"})
+	_, err := r.runCompositeUses(context.Background(), CompositeStep{Uses: "actions/checkout@v4"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nesting depth exceeded")
 }

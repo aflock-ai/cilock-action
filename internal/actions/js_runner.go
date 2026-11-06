@@ -16,6 +16,7 @@ package actions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -27,33 +28,52 @@ func (r *Runner) runJavaScript(ctx context.Context, meta *ActionMetadata, action
 		return fmt.Errorf("javascript action has no runs.main entry point")
 	}
 
-	entryPoint := filepath.Join(actionDir, meta.Runs.Main)
-	env, _, err := r.actionEnv(meta, actionDir)
+	env, ec, err := r.actionEnv(meta, actionDir)
 	if err != nil {
 		return err
 	}
 
-	// Run pre step if defined
-	if meta.Runs.Pre != "" {
-		preEntry := filepath.Join(actionDir, meta.Runs.Pre)
-		if err := r.runNode(ctx, preEntry, env); err != nil {
-			return fmt.Errorf("pre step failed: %w", err)
+	// Pre, main and post are each a step on the runner, with their own
+	// file-command files (filecmd.go): GITHUB_STATE a phase saves is
+	// STATE_<name> in the later ones, and GITHUB_OUTPUT from any phase is
+	// the action's outputs.
+	protected := r.stepOverrides(meta, ec.inputs)
+	state := map[string]string{}
+	r.Outputs = map[string]string{}
+	phase := func(entry string) error {
+		files, err := newStepFiles()
+		if err != nil {
+			return err
+		}
+		defer files.remove()
+		penv := r.root().job.withPath(r.root().job.apply(env, protected))
+		for k, v := range state {
+			penv = setEnvVar(penv, "STATE_"+k, v)
+		}
+		for k, v := range files.vars(files.dir) {
+			penv = setEnvVar(penv, k, v)
+		}
+		runErr := r.runNode(ctx, filepath.Join(actionDir, entry), penv)
+		res, fileErr := r.processStepFiles(files)
+		for k, v := range res.state {
+			setFold(state, k, v)
+		}
+		for k, v := range res.outputs {
+			setFold(r.Outputs, k, v)
+		}
+		return errors.Join(runErr, fileErr)
+	}
+
+	for _, p := range []struct{ name, entry string }{
+		{"pre", meta.Runs.Pre}, {"main", meta.Runs.Main}, {"post", meta.Runs.Post},
+	} {
+		if p.entry == "" {
+			continue
+		}
+		if err := phase(p.entry); err != nil {
+			return fmt.Errorf("%s step failed: %w", p.name, err)
 		}
 	}
-
-	// Run main step
-	if err := r.runNode(ctx, entryPoint, env); err != nil {
-		return fmt.Errorf("main step failed: %w", err)
-	}
-
-	// Run post step if defined
-	if meta.Runs.Post != "" {
-		postEntry := filepath.Join(actionDir, meta.Runs.Post)
-		if err := r.runNode(ctx, postEntry, env); err != nil {
-			return fmt.Errorf("post step failed: %w", err)
-		}
-	}
-
 	return nil
 }
 

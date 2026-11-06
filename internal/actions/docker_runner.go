@@ -170,6 +170,18 @@ func (r *Runner) runDockerContainer(ctx context.Context, meta *ActionMetadata, i
 		}
 	}
 
+	// The step's file-command files, mounted where the runner mounts them
+	// and processed after the container exits (filecmd.go).
+	files, err := newStepFiles()
+	if err != nil {
+		return err
+	}
+	defer files.remove()
+	env = r.root().job.withPath(r.root().job.apply(env, r.stepOverrides(meta, ec.inputs)))
+	for k, v := range files.vars(containerFileCommandDir) {
+		env = setEnvVar(env, k, v)
+	}
+
 	// Record config for attestation before executing
 	cfg := buildDockerConfig(meta, image, env, workspace)
 	r.DockerCfg = &cfg
@@ -179,6 +191,7 @@ func (r *Runner) runDockerContainer(ctx context.Context, meta *ActionMetadata, i
 	// reconfigure the CLI itself, in a 0600 env-file removed after the run.
 	cliEnv, viaFile, onArgv := splitDockerEnv(env)
 	args := buildDockerRunArgs(&runMeta, image, excludeEnv(env, slices.Concat(viaFile, onArgv)), workspace)
+	args = slices.Insert(args, 1, "-v", files.dir+":"+containerFileCommandDir)
 	for _, e := range onArgv {
 		args = slices.Insert(args, 1, "-e", e)
 	}
@@ -196,7 +209,10 @@ func (r *Runner) runDockerContainer(ctx context.Context, meta *ActionMetadata, i
 	cmd.Stdout = r.Stdout
 	cmd.Stderr = r.Stderr
 
-	return cmd.Run()
+	runErr := cmd.Run()
+	res, fileErr := r.processStepFiles(files)
+	r.Outputs = res.outputs
+	return errors.Join(runErr, fileErr)
 }
 
 // DockerConfig records the Docker container configuration used to run an action.

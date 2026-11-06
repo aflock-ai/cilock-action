@@ -58,7 +58,8 @@ type StepRecorder struct {
 	// Mode is off, identity or content. Empty means identity.
 	Mode string
 	// Guard, when set and Mode is content, vets each body that will be
-	// embedded. It runs before any step of the action executes.
+	// embedded: every body that would run, before the first step, and
+	// each body again just before its step runs.
 	Guard func(step, body string, env []string) error
 	Steps []StepRecord
 }
@@ -112,105 +113,209 @@ type plannedStep struct {
 	step     CompositeStep // as it runs: ${{ }} substituted
 	declared CompositeStep // as action.yml declares it; what the record carries
 	name     string
-	run      bool
 }
 
-// runComposite executes a composite GitHub Action by running its steps sequentially.
+// runComposite executes a composite GitHub Action by running its steps
+// sequentially. As on the runner, each step's if: and ${{ }} expressions are
+// evaluated just before it runs, against the env as the earlier steps' file
+// commands left it (see filecmd.go) and their outputs.
 func (r *Runner) runComposite(ctx context.Context, meta *ActionMetadata, actionDir string) error {
-	env, ec, err := r.actionEnv(meta, actionDir)
+	base, ec0, err := r.actionEnv(meta, actionDir)
 	if err != nil {
 		return err
 	}
-
-	// Decide every step's if: and evaluate the ${{ }} expressions of every
-	// step that will run, first. Both read only the action's inputs and env,
-	// which no step can change, so deciding up front is the same decision
-	// the loop would make; it refuses an expression it cannot evaluate
-	// before anything runs, and lets the guard see every body that will run
-	// before the first one does.
-	plan := make([]plannedStep, len(meta.Runs.Steps))
-	for i, step := range meta.Runs.Steps {
-		shouldRun := true
-		if step.If != "" {
-			var warning string
-			shouldRun, warning = evaluateSimpleCondition(step.If, ec)
-			if warning != "" {
-				fmt.Fprintf(r.Stderr, "::warning::cilock-action: %s\n", warning)
-			}
+	protected := r.stepOverrides(meta, ec0.inputs)
+	steps := map[string]map[string]string{}
+	current := func() ([]string, exprContext) {
+		env := r.root().job.apply(base, protected)
+		ec := ec0
+		ec.env, ec.steps = env, steps
+		return env, ec
+	}
+	stepName := func(i int, step CompositeStep) string {
+		if step.Name != "" {
+			return step.Name
 		}
-		name := step.Name
-		if name == "" {
-			name = fmt.Sprintf("step-%d", i+1)
+		return fmt.Sprintf("step-%d", i+1)
+	}
+	// The guard sees cilock's whole environment, not only the action's: the
+	// CI OIDC credentials withheld from the action are still secrets a record
+	// must not carry into the attestation.
+	guard := func(name, body string, env []string) error {
+		if !r.Recorder.embedsBodies() || r.Recorder.Guard == nil {
+			return nil
 		}
-		declared := step
-		if shouldRun {
-			if step, err = substituteStep(step, ec); err != nil {
-				return fmt.Errorf("step %q: %w", name, err)
-			}
-		}
-		plan[i] = plannedStep{step: step, declared: declared, name: name, run: shouldRun}
+		return r.Recorder.Guard(name, body, env)
 	}
 
-	// The guard sees cilock's whole environment, not only the action's: the CI
-	// OIDC credentials withheld from the action are still secrets a record
-	// must not carry into the attestation.
-	guardEnv := slices.Concat(os.Environ(), env)
-	if r.Recorder.embedsBodies() && r.Recorder.Guard != nil {
-		for _, p := range plan {
-			if !p.run || p.step.Uses != "" || p.step.Run == "" {
+	// Before anything runs, take every step that would run in the env the
+	// action starts with: refuse an expression cilock-action cannot evaluate,
+	// and vet the body, so neither stops the action after its first steps
+	// ran. A step's file commands can change what runs, so each step is
+	// evaluated and vetted again just before it runs; this pass only refuses
+	// early. (An unevaluable expression in a step a GITHUB_ENV write would
+	// have skipped is refused here too; the runner would have skipped it.)
+	// Every step's expressions (a uses: step's with: and env: too) and the
+	// declared outputs: values; only a run: step has a body to vet.
+	for name, o := range meta.Outputs {
+		if _, err := ec0.substitute(o.Value); err != nil {
+			return fmt.Errorf("output %q: %w", name, err)
+		}
+	}
+	for i, step := range meta.Runs.Steps {
+		if step.If != "" {
+			if run, _ := evaluateSimpleCondition(step.If, ec0); !run {
 				continue
 			}
-			// The guard vets what will be embedded: the declared script.
-			if err := r.Recorder.Guard(p.name, p.declared.Run, mergeStepEnv(guardEnv, p.step.Env)); err != nil {
-				return err
-			}
 		}
-	}
-
-	for i, p := range plan {
-		step := p.step
-		isRun := step.Uses == "" && step.Run != ""
-		if !p.run {
-			if isRun {
-				rec := r.stepRecord(i, p, mergeStepEnv(guardEnv, step.Env))
-				rec.Skipped = true
-				r.Recorder.record(rec)
-			}
+		sub, err := substituteStep(step, ec0)
+		if err != nil {
+			return fmt.Errorf("step %q: %w", stepName(i, step), err)
+		}
+		if step.Uses != "" || step.Run == "" {
 			continue
 		}
-
-		fmt.Fprintf(r.Stderr, "::group::%s\n", p.name)
-
-		var err error
-		if step.Uses != "" {
-			err = r.runCompositeUses(ctx, step)
-		} else if isRun {
-			// One byte slice is digested and handed to the shell. The record
-			// embeds the declared script, never these bytes: substitution may
-			// have put a secret (${{ github.token }}, a secret input) in them.
-			body := scriptContents(step.Shell, step.Run)
-			var code int
-			code, err = r.execRunStep(ctx, step, body, env)
-			rec := r.stepRecord(i, p, mergeStepEnv(guardEnv, step.Env))
-			rec.ExitCode = code
-			if r.Recorder != nil && r.Recorder.Mode != CaptureOff {
-				sum := sha256.Sum256(body)
-				rec.SHA256 = hex.EncodeToString(sum[:])
-				if r.Recorder.embedsBodies() {
-					rec.Script = p.declared.Run
-				}
-			}
-			r.Recorder.record(rec)
-		}
-
-		fmt.Fprintf(r.Stderr, "::endgroup::\n")
-
-		if err != nil {
-			return fmt.Errorf("step %q failed: %w", p.name, err)
+		if err := guard(stepName(i, step), step.Run, mergeStepEnv(slices.Concat(os.Environ(), base), sub.Env)); err != nil {
+			return err
 		}
 	}
 
-	return nil
+	// The action's outputs are its declared outputs: values, evaluated after
+	// the steps, as the runner's ProcessOutputs does, also when a step
+	// failed: an output an earlier step wrote (a resource id for a cleanup
+	// step) survives the failure.
+	setOutputs := func() error {
+		_, ec := current()
+		r.Outputs = make(map[string]string, len(meta.Outputs))
+		var errs []error
+		for name, o := range meta.Outputs {
+			v, err := ec.substitute(o.Value)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("output %q: %w", name, err))
+				continue
+			}
+			r.Outputs[name] = v
+		}
+		return errors.Join(errs...)
+	}
+
+	// Every way the steps end, a failed step, a refused expression or body,
+	// finalizes the outputs.
+	runSteps := func() error {
+		for i, declared := range meta.Runs.Steps {
+			p := plannedStep{step: declared, declared: declared, name: stepName(i, declared)}
+			env, ec := current()
+			guardEnv := slices.Concat(os.Environ(), env)
+			isRun := declared.Uses == "" && declared.Run != ""
+
+			if declared.If != "" {
+				run, warning := evaluateSimpleCondition(declared.If, ec)
+				if warning != "" {
+					fmt.Fprintf(r.Stderr, "::warning::cilock-action: %s\n", warning)
+				}
+				if !run {
+					if isRun {
+						rec := r.stepRecord(i, p, mergeStepEnv(guardEnv, declared.Env))
+						rec.Skipped = true
+						r.Recorder.record(rec)
+					}
+					continue
+				}
+			}
+			step, err := substituteStep(declared, ec)
+			if err != nil {
+				return fmt.Errorf("step %q: %w", p.name, err)
+			}
+			p.step = step
+			if isRun {
+				// The guard vets what will be embedded: the declared script.
+				if err := guard(p.name, declared.Run, mergeStepEnv(guardEnv, step.Env)); err != nil {
+					return err
+				}
+			}
+
+			fmt.Fprintf(r.Stderr, "::group::%s\n", p.name)
+
+			var outputs map[string]string
+			if step.Uses != "" {
+				outputs, err = r.runCompositeUses(ctx, step)
+			} else if isRun {
+				// One byte slice is digested and handed to the shell. The record
+				// embeds the declared script, never these bytes: substitution may
+				// have put a secret (${{ github.token }}, a secret input) in them.
+				body := scriptContents(step.Shell, step.Run)
+				var code int
+				var res stepResult
+				code, res, err = r.execRunStepWithFiles(ctx, step, body, env)
+				outputs = res.outputs
+				rec := r.stepRecord(i, p, mergeStepEnv(guardEnv, step.Env))
+				rec.ExitCode = code
+				if r.Recorder != nil && r.Recorder.Mode != CaptureOff {
+					sum := sha256.Sum256(body)
+					rec.SHA256 = hex.EncodeToString(sum[:])
+					if r.Recorder.embedsBodies() {
+						rec.Script = p.declared.Run
+					}
+				}
+				r.Recorder.record(rec)
+			}
+			if step.ID != "" {
+				lower := make(map[string]string, len(outputs))
+				for k, v := range outputs {
+					lower[strings.ToLower(k)] = v
+				}
+				steps[strings.ToLower(step.ID)] = lower
+			}
+
+			fmt.Fprintf(r.Stderr, "::endgroup::\n")
+
+			if err != nil {
+				return fmt.Errorf("step %q failed: %w", p.name, err)
+			}
+		}
+		return nil
+	}
+	if err := runSteps(); err != nil {
+		return errors.Join(err, setOutputs())
+	}
+	return setOutputs()
+}
+
+// execRunStepWithFiles runs a run: step with its own file-command files and
+// applies what it wrote to them. A malformed file fails the step.
+func (r *Runner) execRunStepWithFiles(ctx context.Context, step CompositeStep, body []byte, env []string) (int, stepResult, error) {
+	files, err := newStepFiles()
+	if err != nil {
+		return -1, stepResult{}, err
+	}
+	defer files.remove()
+	// The step's own env: is merged first, then GITHUB_PATH is prepended to
+	// that PATH, then the file-command variables are set over it all.
+	env = r.root().job.withPath(mergeStepEnv(env, step.Env))
+	step.Env = files.vars(files.dir)
+	code, runErr := r.execRunStep(ctx, step, body, env)
+	res, fileErr := r.processStepFiles(files)
+	return code, res, errors.Join(runErr, fileErr)
+}
+
+// stepOverrides reports the names a GITHUB_ENV write does not replace: those
+// buildActionEnv set over the process env. On the runner the env a step sets
+// for an action (here action-env, or the step's env: for a nested action),
+// the action's own runs.env, its inputs and GITHUB_ACTION_PATH are step
+// overrides, laid over the job env. inputs is the action's resolved inputs
+// (exprContext.inputs); any other INPUT_ name is an ordinary variable.
+func (r *Runner) stepOverrides(meta *ActionMetadata, inputs map[string]string) func(string) bool {
+	set := map[string]bool{envNameKey("GITHUB_ACTION_PATH"): true}
+	for name := range inputs {
+		set[envNameKey(inputEnvKey(name))] = true
+	}
+	for name := range meta.Runs.Env {
+		set[envNameKey(name)] = true
+	}
+	for name := range r.ExtraEnv {
+		set[envNameKey(name)] = true
+	}
+	return func(name string) bool { return set[envNameKey(name)] }
 }
 
 // substituteStep returns step with the ${{ }} expressions in its env, run,
@@ -283,15 +388,15 @@ func effectiveShell(shell string) string {
 }
 
 // runCompositeUses handles a composite step that uses another action.
-func (r *Runner) runCompositeUses(ctx context.Context, step CompositeStep) error {
+func (r *Runner) runCompositeUses(ctx context.Context, step CompositeStep) (map[string]string, error) {
 	if r.depth >= maxCompositeDepth {
-		return fmt.Errorf("composite action nesting depth exceeded maximum of %d", maxCompositeDepth)
+		return nil, fmt.Errorf("composite action nesting depth exceeded maximum of %d", maxCompositeDepth)
 	}
 
 	// Resolve and run the nested action
 	resolved, err := Resolve(ctx, step.Uses)
 	if err != nil {
-		return fmt.Errorf("failed to resolve nested action %s: %w", step.Uses, err)
+		return nil, fmt.Errorf("failed to resolve nested action %s: %w", step.Uses, err)
 	}
 
 	// Create a sub-runner with step's inputs
@@ -301,7 +406,8 @@ func (r *Runner) runCompositeUses(ctx context.Context, step CompositeStep) error
 	subRunner.Recorder = r.Recorder
 	subRunner.actionRef = step.Uses
 
-	return subRunner.Execute(ctx, resolved)
+	err = subRunner.Execute(ctx, resolved)
+	return subRunner.Outputs, err
 }
 
 // runCompositeRun handles a composite step that runs a shell command.

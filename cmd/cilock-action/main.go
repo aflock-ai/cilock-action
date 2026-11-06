@@ -21,8 +21,10 @@ import (
 	"crypto"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -197,11 +199,39 @@ func runAction(ctx context.Context, cfg *config.Config, plat platform.Platform) 
 		}
 		return 0, nil
 	})
+	return finishAction(plat, runner.Outputs, result, err)
+}
+
+// finishAction sets the step's outputs: the wrapped action's, also when it
+// failed (on the runner a failed step's outputs stand), then cilock-action's
+// own, last, when the run produced a result.
+func finishAction(plat platform.Platform, actionOutputs map[string]string, result *cilockattest.Result, err error) error {
+	surfaceActionOutputs(plat, actionOutputs)
 	if err != nil {
 		return err
 	}
-
 	return writeOutputs(plat, result)
+}
+
+// cilockOutputs are cilock-action's own outputs, which only it sets.
+var cilockOutputs = map[string]bool{"git_oid": true, "attestation_file": true}
+
+// surfaceActionOutputs makes the wrapped action's outputs cilock-action's step
+// outputs, as they are the action step's outputs on the runner. A name
+// cilock-action uses itself is dropped with a warning; writeOutputs runs
+// after this and writes those last regardless. An output the platform cannot
+// carry (a GitLab dotenv value with a line break) is dropped with a warning.
+func surfaceActionOutputs(plat platform.Platform, outputs map[string]string) {
+	names := slices.Sorted(maps.Keys(outputs))
+	for _, name := range names {
+		if cilockOutputs[strings.ToLower(name)] { // output names are case-insensitive
+			fmt.Fprintf(os.Stderr, "::warning::cilock-action: the wrapped action set output %q, which is cilock-action's own; it is not used\n", name)
+			continue
+		}
+		if err := platform.SetOutput(plat, name, outputs[name]); err != nil {
+			fmt.Fprintf(os.Stderr, "::warning::cilock-action: wrapped action output %q not set: %v\n", name, err)
+		}
+	}
 }
 
 // runSteps converts the runner's step records to the github-action predicate's.
@@ -234,18 +264,21 @@ func writeOutputs(plat platform.Platform, result *cilockattest.Result) error {
 		return nil
 	}
 
-	// Write git_oid output
-	if len(result.GitOIDs) > 0 {
-		if err := platform.SetOutput(plat, "git_oid", result.GitOIDs[0]); err != nil {
-			return fmt.Errorf("failed to set git_oid output: %w", err)
-		}
-	}
-
-	// Write attestation_file output
+	// cilock-action's own outputs are written last and always, empty when
+	// there is nothing to report, so a value anything else put in the output
+	// file under these names never survives: the runner keeps the last write.
+	attestationFile, gitOID := "", ""
 	if len(result.AttestationFiles) > 0 {
-		if err := platform.SetOutput(plat, "attestation_file", result.AttestationFiles[0]); err != nil {
-			return fmt.Errorf("failed to set attestation_file output: %w", err)
-		}
+		attestationFile = result.AttestationFiles[0]
+	}
+	if len(result.GitOIDs) > 0 {
+		gitOID = result.GitOIDs[0]
+	}
+	if err := platform.SetOutput(plat, "attestation_file", attestationFile); err != nil {
+		return fmt.Errorf("failed to set attestation_file output: %w", err)
+	}
+	if err := platform.SetOutput(plat, "git_oid", gitOID); err != nil {
+		return fmt.Errorf("failed to set git_oid output: %w", err)
 	}
 
 	// Write summary

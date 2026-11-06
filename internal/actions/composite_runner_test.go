@@ -645,7 +645,7 @@ func TestRunCompositeUses_DepthExceeded(t *testing.T) {
 		Uses: "actions/checkout@v4",
 	}
 
-	err := r.runCompositeUses(context.Background(), step)
+	_, err := r.runCompositeUses(context.Background(), step)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nesting depth exceeded")
 }

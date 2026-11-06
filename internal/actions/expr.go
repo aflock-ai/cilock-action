@@ -28,6 +28,7 @@ type exprContext struct {
 	inputs     map[string]string // keyed by lowercased name: input names are case-insensitive
 	env        []string          // KEY=VALUE; a later entry wins
 	actionPath string
+	steps      map[string]map[string]string // steps.<id>.outputs of earlier steps, id and name lowercased: context keys are case-insensitive
 }
 
 func (c exprContext) getenv(name string) string {
@@ -58,7 +59,16 @@ var runnerEnvFields = map[string]bool{
 // lookup resolves a context reference such as inputs.msg or github.sha.
 // ok is false when the reference is outside what cilock-action can evaluate.
 func (c exprContext) lookup(ref string) (string, bool) {
-	ctxName, field, found := strings.Cut(strings.TrimSpace(ref), ".")
+	ref = strings.TrimSpace(ref)
+	if parts := strings.Split(ref, "."); len(parts) == 4 && strings.EqualFold(parts[0], "steps") && strings.EqualFold(parts[2], "outputs") {
+		if !identPattern.MatchString(parts[1]) || !identPattern.MatchString(parts[3]) {
+			return "", false
+		}
+		// An output a step did not set, or a step that did not run, is the
+		// empty string, as on the runner.
+		return c.steps[strings.ToLower(parts[1])][strings.ToLower(parts[3])], true
+	}
+	ctxName, field, found := strings.Cut(ref, ".")
 	if !found || !identPattern.MatchString(field) {
 		return "", false
 	}
@@ -97,7 +107,7 @@ func (c exprContext) evalValue(expr string) (string, error) {
 	for _, operand := range splitTopLevel(expr, "||") {
 		v, unsupported := resolveContextRef(operand, c)
 		if unsupported {
-			return "", fmt.Errorf("expression %q: %q is not something cilock-action can evaluate (supported: inputs.*, env.*, github.%s, runner.*, literals, ||)", expr, strings.TrimSpace(operand), "{token,action_path,sha,ref,...}")
+			return "", fmt.Errorf("expression %q: %q is not something cilock-action can evaluate (supported: inputs.*, env.*, steps.<id>.outputs.*, github.%s, runner.*, literals, ||)", expr, strings.TrimSpace(operand), "{token,action_path,sha,ref,...}")
 		}
 		last = v
 		if truthy(operand, v) {

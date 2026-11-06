@@ -53,6 +53,14 @@ type Runner struct {
 	// actionRef is the nested action this runner executes; empty at the top.
 	actionRef string
 
+	// Outputs are the action's outputs once Execute returns: a composite
+	// action's declared outputs, or what a JavaScript or docker action wrote
+	// to GITHUB_OUTPUT.
+	Outputs map[string]string
+	// job is what the steps have written to GITHUB_ENV and GITHUB_PATH; it
+	// is kept on the top-level runner (see filecmd.go).
+	job *jobEnv
+
 	// childEnv accumulates what every environment built for this action (and
 	// its nested actions) withheld, for the github-action attestation.
 	childEnv *attestation.ChildEnvRecord

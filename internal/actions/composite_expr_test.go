@@ -115,7 +115,7 @@ func TestRunComposite_SubstitutionIsTextualLikeGitHub(t *testing.T) {
 // runs, never handed to the shell as literal text.
 func TestRunComposite_UnevaluableExpressionRefusedBeforeAnyStep(t *testing.T) {
 	skipWithoutBash(t)
-	for _, body := range []string{"echo ${{ steps.x.outputs.y }}", "echo ${{\n  steps.x.outputs.y\n}}"} {
+	for _, body := range []string{"echo ${{ needs.x.outputs.y }}", "echo ${{\n  needs.x.outputs.y\n}}"} {
 		dir := t.TempDir()
 		first := filepath.Join(dir, "first")
 		meta := &ActionMetadata{Runs: ActionRuns{Using: "composite", Steps: []CompositeStep{
@@ -124,7 +124,7 @@ func TestRunComposite_UnevaluableExpressionRefusedBeforeAnyStep(t *testing.T) {
 		}}}
 		err := inputRunner(nil).runComposite(context.Background(), meta, dir)
 		require.Error(t, err, body)
-		assert.Contains(t, err.Error(), "steps.x.outputs.y")
+		assert.Contains(t, err.Error(), "needs.x.outputs.y")
 		assert.NoFileExists(t, first, body)
 	}
 }
@@ -157,7 +157,7 @@ func TestExprContext_Substitute(t *testing.T) {
 		require.NoError(t, err, in)
 		assert.Equal(t, want, got, in)
 	}
-	for _, in := range []string{"${{ 'a' == 'b' }}", "${{ 'a' && 'b' }}", "${{ 'a'.b }}", "${{\n  steps.x.outputs.y\n}}", "${{ inputs.msg == 'hi' }}", "${{ !inputs.msg }}", "${{ inputs.a.b }}", "${{ steps.a.outputs.b }}", "${{ matrix.os }}", "${{ github.event.number }}", "${{ secrets.X }}"} {
+	for _, in := range []string{"${{ 'a' == 'b' }}", "${{ 'a' && 'b' }}", "${{ 'a'.b }}", "${{\n  needs.x.outputs.y\n}}", "${{ inputs.msg == 'hi' }}", "${{ !inputs.msg }}", "${{ inputs.a.b }}", "${{ steps.a.outcome }}", "${{ steps.a.outputs.b.c }}", "${{ matrix.os }}", "${{ github.event.number }}", "${{ secrets.X }}"} {
 		_, err := ec.substitute(in)
 		assert.Error(t, err, in)
 	}
