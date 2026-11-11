@@ -144,15 +144,17 @@ inputs:
   intermediates:
     description: "Comma-separated paths to intermediate certificates"
 
-  # === KMS / Vault: declared so a value reaches the binary and is refused ===
+  # === KMS signer ===
+  kms-ref:
+    description: "KMS key reference to sign with, e.g. awskms:///alias/my-key. Only awskms:// is linked; another scheme fails the step. AWS credentials come from the SDK default chain (aws-actions/configure-aws-credentials). Set enable-sigstore to false to sign with the KMS key alone"
+  kms-aws-profile:
+    description: "AWS shared-config profile for the awskms:// signer (default: the SDK default chain)"
+
+  # === GCP KMS / Vault: declared so a value reaches the binary and is refused ===
   # Removing them would let GitHub drop a value with only a warning, the silent
   # drop the refusal exists to stop.
-  kms-aws-profile:
-    description: "Not supported: refused. The Action signs with Fulcio or a key file only; use the cilock CLI for KMS"
   kms-gcp-credentials-file:
-    description: "Not supported: refused. The Action signs with Fulcio or a key file only; use the cilock CLI for KMS"
-  kms-ref:
-    description: "Not supported: refused. The Action signs with Fulcio or a key file only; use the cilock CLI for KMS"
+    description: "Not supported: refused. The Action links no GCP KMS signer; use the cilock CLI"
   vault-url:
     description: "Not supported: refused. The Action has no Vault signer; use the cilock CLI"
   vault-token:

@@ -314,6 +314,19 @@ func buildSigners(ctx context.Context, cfg *config.Config) ([]cryptoutil.Signer,
 		signers = append(signers, s)
 	}
 
+	// KMS signer. Built before the wrapped command runs, so a malformed ref or
+	// one whose scheme no linked provider serves fails the step first. A
+	// well-formed ref to a key that does not exist, or that the credentials
+	// cannot use, fails only at signing, after the command: building the
+	// signer makes no KMS call.
+	if cfg.KMSRef != "" {
+		s, err := kmsSigner(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		signers = append(signers, s)
+	}
+
 	return signers, nil
 }
 

@@ -108,6 +108,15 @@ type Config struct {
 	CertificatePath   string
 	IntermediatePaths []string
 
+	// KMS signer. KMSRef is a key reference URI whose scheme picks the
+	// provider (awskms://, and any other one the binary links); a scheme
+	// with no linked provider fails before the command runs. Credentials
+	// come from the provider's own default chain, never from an input.
+	KMSRef string
+	// KMSAWSProfile is the AWS shared-config profile (cilock's
+	// --signer-kms-aws-profile). Empty means the SDK default chain.
+	KMSAWSProfile string
+
 	// Timestamps
 	TimestampServers []string
 	// TimestampAllowHTTP lets a TimestampServers URL use plain http:// on a
@@ -149,6 +158,9 @@ func (c *Config) Validate() error {
 	}
 	if c.ActionRef != "" && slices.Contains(c.Attestations, "command-run") {
 		return ErrCommandRunWithAction
+	}
+	if c.KMSAWSProfile != "" && c.KMSRef == "" {
+		return ErrKMSProfileWithoutRef
 	}
 	return nil
 }

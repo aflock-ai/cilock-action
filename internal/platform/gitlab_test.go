@@ -211,12 +211,24 @@ func TestParseGitLab_AllSignerFields(t *testing.T) {
 	assert.Equal(t, "/path/to/cert.pem", cfg.CertificatePath)
 }
 
+// The GitLab half of TestParseGitHub_KMSInputsReachTheConfig.
+func TestParseGitLab_KMSInputsReachTheConfig(t *testing.T) {
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_STEP", "build")
+	t.Setenv("CILOCK_COMMAND", "make")
+	t.Setenv("CILOCK_KMS_REF", "awskms:///alias/release-signing")
+	t.Setenv("CILOCK_KMS_AWS_PROFILE", "ci")
+
+	cfg, err := ParseGitLab()
+	require.NoError(t, err)
+	assert.Equal(t, "awskms:///alias/release-signing", cfg.KMSRef)
+	assert.Equal(t, "ci", cfg.KMSAWSProfile)
+}
+
 // The GitLab half of TestParseGitHub_UnappliedInputsAreRefusedNotDropped:
-// the template's KMS and Vault variables reached no signer.
+// the template's GCP KMS and Vault variables reach no signer.
 func TestParseGitLab_UnappliedSignerInputsAreRefusedNotDropped(t *testing.T) {
 	for _, tc := range []struct{ env, value string }{
-		{"CILOCK_KMS_REF", "awskms:///alias/SECRETKEY"},
-		{"CILOCK_KMS_AWS_PROFILE", "SECRETPROFILE"},
 		{"CILOCK_KMS_GCP_CREDENTIALS_FILE", "/SECRET/creds.json"},
 		{"CILOCK_VAULT_URL", "https://SECRET.vault.example"},
 		{"CILOCK_VAULT_TOKEN", "s.SECRET"},

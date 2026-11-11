@@ -131,3 +131,13 @@ func TestValidate_ActionRefRefusesCommandRun(t *testing.T) {
 	c = &Config{Command: "go test ./...", Step: "test", Attestations: []string{"command-run"}}
 	require.NoError(t, c.Validate())
 }
+
+// kms-aws-profile only shapes the KMS signer, which kms-ref selects. Set
+// alone it would apply to nothing, so it is refused rather than dropped.
+func TestValidate_KMSAWSProfileNeedsKMSRef(t *testing.T) {
+	c := &Config{Command: "make", Step: "build", KMSAWSProfile: "ci"}
+	require.ErrorIs(t, c.Validate(), ErrKMSProfileWithoutRef)
+
+	c = &Config{Command: "make", Step: "build", KMSAWSProfile: "ci", KMSRef: "awskms:///alias/release-signing"}
+	require.NoError(t, c.Validate())
+}

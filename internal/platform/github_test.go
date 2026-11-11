@@ -503,15 +503,27 @@ func TestGhInput_NoUnderscoreSkipsHyphenLookup(t *testing.T) {
 	assert.Equal(t, "", result)
 }
 
-// The Action builds only the Fulcio and file signers and links no SBOM or
-// SLSA export and no rookery-builder, so these inputs were parsed and then
-// applied by nothing: a workflow that set kms-ref signed with Fulcio and was
-// never told. Each is refused, naming the input and never its value (a
-// vault-token is a credential). The same mechanism as cilock-args (#12367).
+// kms-ref and kms-aws-profile reach the config for the KMS signer. The ref
+// is taken whatever its scheme: the signer picks the provider from it.
+func TestParseGitHub_KMSInputsReachTheConfig(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "build")
+	t.Setenv("INPUT_COMMAND", "make")
+	t.Setenv("INPUT_KMS_REF", "awskms:///alias/release-signing")
+	t.Setenv("INPUT_KMS_AWS_PROFILE", "ci")
+
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.Equal(t, "awskms:///alias/release-signing", cfg.KMSRef)
+	assert.Equal(t, "ci", cfg.KMSAWSProfile)
+}
+
+// The Action links no GCP KMS credentials, no Vault signer inputs, no SBOM or
+// SLSA export and no rookery-builder, so these inputs would be parsed and
+// then applied by nothing. Each is refused, naming the input and never its
+// value (a vault-token is a credential). The same mechanism as cilock-args.
 func TestParseGitHub_UnappliedInputsAreRefusedNotDropped(t *testing.T) {
 	for _, tc := range []struct{ env, input, value string }{
-		{"INPUT_KMS_REF", "kms-ref", "awskms:///alias/SECRETKEY"},
-		{"INPUT_KMS_AWS_PROFILE", "kms-aws-profile", "SECRETPROFILE"},
 		{"INPUT_KMS_GCP_CREDENTIALS_FILE", "kms-gcp-credentials-file", "/SECRET/creds.json"},
 		{"INPUT_VAULT_URL", "vault-url", "https://SECRET.vault.example"},
 		{"INPUT_VAULT_TOKEN", "vault-token", "s.SECRET"},

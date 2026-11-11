@@ -91,6 +91,10 @@ func ParseGitHub() (*config.Config, error) {
 		KeyPath:         ghInput("KEY"),
 		CertificatePath: ghInput("CERTIFICATE"),
 
+		// KMS signer
+		KMSRef:        ghInput("KMS_REF"),
+		KMSAWSProfile: ghInput("KMS_AWS_PROFILE"),
+
 		// Environment filtering
 		EnvFilterSensitiveVars: ghInputBool("ENV_FILTER_SENSITIVE_VARS"),
 
@@ -181,11 +185,11 @@ func ParseGitHub() (*config.Config, error) {
 		return nil, unsupportedCilockArgs("cilock-args", v)
 	}
 
-	// Inputs action.yml declares that nothing applies: the Action builds only
-	// the Fulcio and file signers and links no SBOM/SLSA export and no
-	// rookery-builder. Refused, as cilock-args is, so a workflow that asked
-	// for KMS signing is not handed a Fulcio signature without a word.
-	for _, in := range []string{"KMS_REF", "KMS_AWS_PROFILE", "KMS_GCP_CREDENTIALS_FILE",
+	// Inputs action.yml declares that nothing applies: the Action links no
+	// GCP KMS provider, takes no Vault inputs, and links no SBOM/SLSA export
+	// and no rookery-builder. Refused, as cilock-args is, so a workflow that
+	// asked for one is not handed a different signature without a word.
+	for _, in := range []string{"KMS_GCP_CREDENTIALS_FILE",
 		"VAULT_URL", "VAULT_TOKEN", "BUILDER_MANIFEST", "BUILDER_PRESET"} {
 		if ghInput(in) != "" {
 			return nil, unappliedInput(strings.ToLower(strings.ReplaceAll(in, "_", "-")))
@@ -307,8 +311,8 @@ func unsupportedCilockArgs(input, _ string) error {
 // nothing to apply it with. Like unsupportedCilockArgs it never repeats the
 // value, which for a vault-token is a credential.
 func unappliedInput(input string) error {
-	return fmt.Errorf("%s is not supported: the Action signs with Fulcio or a key file only and has no KMS, Vault, "+
-		"SBOM/SLSA export or rookery-builder support, so its value would be ignored. "+
+	return fmt.Errorf("%s is not supported: the Action signs with Fulcio, a key file or an AWS KMS kms-ref only and has "+
+		"no GCP KMS, Vault, SBOM/SLSA export or rookery-builder support, so its value would be ignored. "+
 		"Use the cilock CLI with a binary built for that signer or export", input)
 }
 
