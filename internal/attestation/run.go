@@ -48,6 +48,7 @@ import (
 
 	"github.com/aflock-ai/cilock-action/internal/config"
 	"github.com/aflock-ai/cilock-action/internal/scriptguard"
+	"github.com/aflock-ai/rookery/attestation/githuboidc"
 )
 
 // platformAttestor constructs the public platform attestor from the binding
@@ -655,7 +656,7 @@ func fetchGitHubOIDCToken(audience string) (string, error) {
 	}
 	req.Header.Set("Authorization", "bearer "+bearerToken)
 
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	resp, err := githuboidc.Do(&http.Client{Timeout: 10 * time.Second}, req)
 	if err != nil {
 		return "", fmt.Errorf("OIDC token request failed: %w", err)
 	}
