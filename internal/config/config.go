@@ -177,7 +177,7 @@ func (c *Config) Validate() error {
 	if (c.VaultURL != "" || c.VaultTransitPath != "") && !strings.HasPrefix(c.KMSRef, VaultTransitScheme) {
 		return ErrVaultInputWithoutHashivaultRef
 	}
-	return nil
+	return c.validateEndpoints()
 }
 
 // VaultTransitScheme is the kms-ref scheme of the Vault Transit signer.

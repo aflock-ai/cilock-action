@@ -25,4 +25,6 @@ var (
 	ErrKMSProfileWithoutRef           = errors.New("'kms-aws-profile' is set but 'kms-ref' is not; the profile only applies to the KMS signer, so set 'kms-ref' or remove the profile")
 	ErrKMSProfileWithVaultRef         = errors.New("'kms-aws-profile' is set but 'kms-ref' is a hashivault:// reference; the profile only applies to an awskms:// key, so remove it")
 	ErrVaultInputWithoutHashivaultRef = errors.New("'vault-url' or 'vault-transit-path' is set but 'kms-ref' is not a hashivault:// reference; they only apply to the Vault Transit signer, so set 'kms-ref: hashivault://<key>' or remove them")
+	// ErrInsecureEndpoint wraps every refusal of a cleartext or malformed endpoint URL.
+	ErrInsecureEndpoint = errors.New("endpoint must be https (http is allowed only for a loopback host)")
 )

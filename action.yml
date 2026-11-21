@@ -39,7 +39,16 @@ inputs:
 
   # === Binary ===
   version:
-    description: "Release to run (vX.Y.Z or latest). Unset: the release this action commit was mirrored from, verified against the sha256 the commit carries (shim/release.json)"
+    description: >-
+      Release to run (vX.Y.Z or latest). Unset: the release this action commit was
+      mirrored from, verified against the sha256 the commit carries
+      (shim/release.json), so pinning the action to a commit pins the binary. A value
+      other than that release, and latest, are trusted on TLS to cilock.dev alone:
+      the sha256 comes from a sidecar (or manifest.json for latest) served by the
+      same host as the binary, so anyone who controls that host or the GitHub release
+      can serve a binary and its matching checksum. That binary holds the job's OIDC
+      token and signs the attestations. For a build that must not trust that host,
+      leave this unset and pin the action to a commit
   cilock-binary-url:
     description: "URL of a pre-built cilock-action binary (not the cilock CLI); the shim runs it with no arguments and it reads INPUT_* itself. You own its integrity: no checksum is checked"
   cilock-args:
