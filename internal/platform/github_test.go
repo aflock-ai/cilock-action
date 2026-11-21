@@ -23,7 +23,7 @@ func clearAllGitHubInputs(t *testing.T) {
 		"INPUT_FULCIO_OIDC_CLIENT_ID", "INPUT_FULCIO_OIDC_ISSUER",
 		"INPUT_KEY", "INPUT_CERTIFICATE", "INPUT_INTERMEDIATES",
 		"INPUT_KMS_REF", "INPUT_KMS_AWS_PROFILE", "INPUT_KMS_GCP_CREDENTIALS_FILE",
-		"INPUT_VAULT_URL", "INPUT_VAULT_TOKEN",
+		"INPUT_VAULT_URL", "INPUT_VAULT_TOKEN", "INPUT_VAULT_TRANSIT_PATH",
 		"INPUT_TIMESTAMP_SERVERS",
 		"INPUT_ENV_FILTER_SENSITIVE_VARS", "INPUT_ENV_ADD_SENSITIVE_KEY",
 		"INPUT_CILOCK_ARGS",
@@ -518,15 +518,51 @@ func TestParseGitHub_KMSInputsReachTheConfig(t *testing.T) {
 	assert.Equal(t, "ci", cfg.KMSAWSProfile)
 }
 
-// The Action links no GCP KMS credentials, no Vault signer inputs, no SBOM or
-// SLSA export and no rookery-builder, so these inputs would be parsed and
-// then applied by nothing. Each is refused, naming the input and never its
-// value (a vault-token is a credential). The same mechanism as cilock-args.
+// kms-ref, vault-url and vault-transit-path reach the config for the Vault
+// Transit signer. The ref is taken whatever its scheme: the signer picks the
+// provider from it, and refuses a scheme this binary does not link.
+func TestParseGitHub_VaultTransitInputsReachTheConfig(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "build")
+	t.Setenv("INPUT_COMMAND", "make")
+	t.Setenv("INPUT_KMS_REF", "hashivault://cilock-signing")
+	t.Setenv("INPUT_VAULT_URL", "https://vault.example:8200")
+	t.Setenv("INPUT_VAULT_TRANSIT_PATH", "ci/transit")
+
+	cfg, err := ParseGitHub()
+	require.NoError(t, err)
+	assert.Equal(t, "hashivault://cilock-signing", cfg.KMSRef)
+	assert.Equal(t, "https://vault.example:8200", cfg.VaultURL)
+	assert.Equal(t, "ci/transit", cfg.VaultTransitPath)
+}
+
+// The Vault token is never an input: it would sit in the workflow file or a
+// with: block. hashicorp/vault-action exports VAULT_TOKEN after its OIDC
+// login, and the signer reads it from there. The refusal says so and never
+// repeats the value.
+func TestParseGitHub_VaultTokenInputIsRefused(t *testing.T) {
+	clearAllGitHubInputs(t)
+	t.Setenv("INPUT_STEP", "build")
+	t.Setenv("INPUT_COMMAND", "make")
+	t.Setenv("INPUT_KMS_REF", "hashivault://cilock-signing")
+	t.Setenv("INPUT_VAULT_TOKEN", "hvs.SECRET-TOKEN-VALUE")
+
+	cfg, err := ParseGitHub()
+	require.Error(t, err)
+	assert.Nil(t, cfg)
+	assert.Contains(t, err.Error(), "vault-token is not supported")
+	assert.Contains(t, err.Error(), "VAULT_TOKEN")
+	assert.Contains(t, err.Error(), "hashicorp/vault-action")
+	assert.NotContains(t, err.Error(), "SECRET-TOKEN-VALUE")
+}
+
+// The Action links no GCP KMS provider, no SBOM or SLSA export and no
+// rookery-builder, so these inputs would be parsed and then applied by
+// nothing. Each is refused, naming the input and never its value. The same
+// mechanism as cilock-args.
 func TestParseGitHub_UnappliedInputsAreRefusedNotDropped(t *testing.T) {
 	for _, tc := range []struct{ env, input, value string }{
 		{"INPUT_KMS_GCP_CREDENTIALS_FILE", "kms-gcp-credentials-file", "/SECRET/creds.json"},
-		{"INPUT_VAULT_URL", "vault-url", "https://SECRET.vault.example"},
-		{"INPUT_VAULT_TOKEN", "vault-token", "s.SECRET"},
 		{"INPUT_BUILDER_MANIFEST", "builder-manifest", "SECRET-builder.yaml"},
 		{"INPUT_BUILDER_PRESET", "builder-preset", "SECRETpreset"},
 		{"INPUT_ATTESTOR_SBOM_EXPORT", "attestor-sbom-export", "true"},

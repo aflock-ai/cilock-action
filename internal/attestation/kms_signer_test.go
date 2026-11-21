@@ -157,7 +157,6 @@ func TestBuildSigners_KMSRefWithUnlinkedProviderFails(t *testing.T) {
 	for _, ref := range []string{
 		"gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k",
 		"azurekms://vault.vault.azure.net/key",
-		"hashivault://key",
 		"alias/no-scheme",
 	} {
 		t.Run(ref, func(t *testing.T) {

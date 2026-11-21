@@ -17,6 +17,7 @@ package attestation
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/aflock-ai/cilock-action/internal/config"
 	"github.com/aflock-ai/rookery/attestation/cryptoutil"
@@ -28,17 +29,22 @@ import (
 	// listed: each registers its ref scheme with kms.AddProvider, and a
 	// kms-ref whose scheme none of them registered fails in kmsSigner.
 	_ "github.com/aflock-ai/rookery/plugins/signers/kms/aws"
+	_ "github.com/aflock-ai/rookery/plugins/signers/vault-transit"
 )
 
 // awsKMSProvider is the option-set name the awskms:// provider registers
 // (kms-<scheme>), the same name cilock's --signer-kms-aws-* flags carry.
 const awsKMSProvider = "kms-aws"
 
+// vaultTransitProvider is the option-set name the hashivault:// provider
+// registers, the same name cilock's --signer-kms-hashivault-* flags carry.
+const vaultTransitProvider = "kms-hashivault"
+
 // kmsSigner builds the signer for cfg.KMSRef the way the cilock CLI does for
 // --signer-kms-ref: one kms.KMSSignerProvider, whose ref scheme selects the
 // linked provider. Credentials are the provider's own default chain (for AWS,
-// the SDK chain that aws-actions/configure-aws-credentials fills); nothing
-// here reads or holds a secret.
+// the SDK chain that aws-actions/configure-aws-credentials fills; for Vault,
+// VAULT_TOKEN); nothing here reads or holds a secret.
 func kmsSigner(ctx context.Context, cfg *config.Config) (cryptoutil.Signer, error) {
 	// sha256 is the CLI's --signer-kms-hashType default. kms.New leaves the
 	// hash unset, which the AWS provider rejects.
@@ -48,9 +54,35 @@ func kmsSigner(ctx context.Context, cfg *config.Config) (cryptoutil.Signer, erro
 			return nil, err
 		}
 	}
+	vault := strings.HasPrefix(cfg.KMSRef, config.VaultTransitScheme)
+	if vault {
+		// kms.New hands every provider its one shared option set, and applies
+		// none of the CLI's flag defaults: set both options on every build so
+		// the mount is never empty and no earlier value carries over. An
+		// empty addr leaves the client on VAULT_ADDR.
+		mount := cfg.VaultTransitPath
+		if mount == "" {
+			mount = "transit"
+		}
+		for _, o := range [][2]string{{"addr", cfg.VaultURL}, {"transit-secret-engine-path", mount}} {
+			if err := setKMSOption(ksp, vaultTransitProvider, o[0], o[1]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	s, err := ksp.Signer(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kms signer: %w", err)
+	}
+	if vault {
+		// Building a Vault signer makes no server call. Read the public key
+		// now, so a key that does not exist, or that the token cannot read,
+		// fails the step before the wrapped command runs rather than after.
+		if v, ok := s.(interface{ Bytes() ([]byte, error) }); ok {
+			if _, err := v.Bytes(); err != nil {
+				return nil, fmt.Errorf("kms key %s: cannot read its public key: %w", cfg.KMSRef, err)
+			}
+		}
 	}
 	return s, nil
 }

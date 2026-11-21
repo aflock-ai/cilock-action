@@ -91,9 +91,11 @@ func ParseGitHub() (*config.Config, error) {
 		KeyPath:         ghInput("KEY"),
 		CertificatePath: ghInput("CERTIFICATE"),
 
-		// KMS signer
-		KMSRef:        ghInput("KMS_REF"),
-		KMSAWSProfile: ghInput("KMS_AWS_PROFILE"),
+		// KMS signer (AWS KMS or Vault Transit)
+		KMSRef:           ghInput("KMS_REF"),
+		KMSAWSProfile:    ghInput("KMS_AWS_PROFILE"),
+		VaultURL:         ghInput("VAULT_URL"),
+		VaultTransitPath: ghInput("VAULT_TRANSIT_PATH"),
 
 		// Environment filtering
 		EnvFilterSensitiveVars: ghInputBool("ENV_FILTER_SENSITIVE_VARS"),
@@ -185,12 +187,17 @@ func ParseGitHub() (*config.Config, error) {
 		return nil, unsupportedCilockArgs("cilock-args", v)
 	}
 
+	// The Vault token is read from VAULT_TOKEN, never taken as an input.
+	if ghInput("VAULT_TOKEN") != "" {
+		return nil, vaultTokenInput("vault-token")
+	}
+
 	// Inputs action.yml declares that nothing applies: the Action links no
-	// GCP KMS provider, takes no Vault inputs, and links no SBOM/SLSA export
-	// and no rookery-builder. Refused, as cilock-args is, so a workflow that
-	// asked for one is not handed a different signature without a word.
+	// GCP KMS provider, no SBOM/SLSA export and no rookery-builder. Refused,
+	// as cilock-args is, so a workflow that asked for one is not handed a
+	// different signature without a word.
 	for _, in := range []string{"KMS_GCP_CREDENTIALS_FILE",
-		"VAULT_URL", "VAULT_TOKEN", "BUILDER_MANIFEST", "BUILDER_PRESET"} {
+		"BUILDER_MANIFEST", "BUILDER_PRESET"} {
 		if ghInput(in) != "" {
 			return nil, unappliedInput(strings.ToLower(strings.ReplaceAll(in, "_", "-")))
 		}
@@ -311,9 +318,19 @@ func unsupportedCilockArgs(input, _ string) error {
 // nothing to apply it with. Like unsupportedCilockArgs it never repeats the
 // value, which for a vault-token is a credential.
 func unappliedInput(input string) error {
-	return fmt.Errorf("%s is not supported: the Action signs with Fulcio, a key file or an AWS KMS kms-ref only and has "+
-		"no GCP KMS, Vault, SBOM/SLSA export or rookery-builder support, so its value would be ignored. "+
+	return fmt.Errorf("%s is not supported: the Action signs with Fulcio, a key file, or an AWS KMS or Vault Transit kms-ref only and has "+
+		"no GCP KMS, SBOM/SLSA export or rookery-builder support, so its value would be ignored. "+
 		"Use the cilock CLI with a binary built for that signer or export", input)
+}
+
+// vaultTokenInput is the refusal for a Vault token passed as an input. The
+// signer reads VAULT_TOKEN from the environment, where hashicorp/vault-action
+// exports it after its login; an input would put the credential in the
+// workflow file. Like unappliedInput it never repeats the value.
+func vaultTokenInput(input string) error {
+	return fmt.Errorf("%s is not supported: the Vault Transit signer reads its token from the VAULT_TOKEN "+
+		"environment variable, never from an input. Log in to Vault before this step (on GitHub, hashicorp/vault-action "+
+		"with method jwt and exportToken: true) and remove %s", input, input)
 }
 
 // ghInputDefault reads a GitHub Actions input with a default value.

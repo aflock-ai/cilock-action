@@ -21,7 +21,7 @@ func clearAllGitLabInputs(t *testing.T) {
 		"CILOCK_FULCIO_TOKEN",
 		"CILOCK_KEY", "CILOCK_CERTIFICATE", "CILOCK_INTERMEDIATES",
 		"CILOCK_KMS_REF", "CILOCK_KMS_AWS_PROFILE", "CILOCK_KMS_GCP_CREDENTIALS_FILE",
-		"CILOCK_VAULT_URL", "CILOCK_VAULT_TOKEN",
+		"CILOCK_VAULT_URL", "CILOCK_VAULT_TOKEN", "CILOCK_VAULT_TRANSIT_PATH",
 		"CILOCK_TIMESTAMP_SERVERS",
 		"CILOCK_ENV_FILTER_SENSITIVE_VARS", "CILOCK_ENV_ADD_SENSITIVE_KEY",
 		"CILOCK_ARGS",
@@ -225,13 +225,44 @@ func TestParseGitLab_KMSInputsReachTheConfig(t *testing.T) {
 	assert.Equal(t, "ci", cfg.KMSAWSProfile)
 }
 
+// The GitLab half of TestParseGitHub_VaultTransitInputsReachTheConfig.
+func TestParseGitLab_VaultTransitInputsReachTheConfig(t *testing.T) {
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_STEP", "build")
+	t.Setenv("CILOCK_COMMAND", "make")
+	t.Setenv("CILOCK_KMS_REF", "hashivault://cilock-signing")
+	t.Setenv("CILOCK_VAULT_URL", "https://vault.example:8200")
+	t.Setenv("CILOCK_VAULT_TRANSIT_PATH", "ci/transit")
+
+	cfg, err := ParseGitLab()
+	require.NoError(t, err)
+	assert.Equal(t, "hashivault://cilock-signing", cfg.KMSRef)
+	assert.Equal(t, "https://vault.example:8200", cfg.VaultURL)
+	assert.Equal(t, "ci/transit", cfg.VaultTransitPath)
+}
+
+// The GitLab half of TestParseGitHub_VaultTokenInputIsRefused: the token
+// comes from VAULT_TOKEN, never from a CILOCK_ variable.
+func TestParseGitLab_VaultTokenVariableIsRefused(t *testing.T) {
+	clearAllGitLabInputs(t)
+	t.Setenv("CILOCK_STEP", "build")
+	t.Setenv("CILOCK_COMMAND", "make")
+	t.Setenv("CILOCK_KMS_REF", "hashivault://cilock-signing")
+	t.Setenv("CILOCK_VAULT_TOKEN", "hvs.SECRET-TOKEN-VALUE")
+
+	cfg, err := ParseGitLab()
+	require.Error(t, err)
+	assert.Nil(t, cfg)
+	assert.Contains(t, err.Error(), "CILOCK_VAULT_TOKEN is not supported")
+	assert.Contains(t, err.Error(), "VAULT_TOKEN")
+	assert.NotContains(t, err.Error(), "SECRET-TOKEN-VALUE")
+}
+
 // The GitLab half of TestParseGitHub_UnappliedInputsAreRefusedNotDropped:
-// the template's GCP KMS and Vault variables reach no signer.
+// the template's GCP KMS variables reach no signer.
 func TestParseGitLab_UnappliedSignerInputsAreRefusedNotDropped(t *testing.T) {
 	for _, tc := range []struct{ env, value string }{
 		{"CILOCK_KMS_GCP_CREDENTIALS_FILE", "/SECRET/creds.json"},
-		{"CILOCK_VAULT_URL", "https://SECRET.vault.example"},
-		{"CILOCK_VAULT_TOKEN", "s.SECRET"},
 	} {
 		t.Run(tc.env, func(t *testing.T) {
 			clearAllGitLabInputs(t)

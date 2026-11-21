@@ -144,21 +144,23 @@ inputs:
   intermediates:
     description: "Comma-separated paths to intermediate certificates"
 
-  # === KMS signer ===
+  # === KMS signer (AWS KMS or HashiCorp Vault Transit) ===
   kms-ref:
-    description: "KMS key reference to sign with, e.g. awskms:///alias/my-key. Only awskms:// is linked; another scheme fails the step. AWS credentials come from the SDK default chain (aws-actions/configure-aws-credentials). Set enable-sigstore to false to sign with the KMS key alone"
+    description: "KMS key reference to sign with: awskms:///alias/my-key or hashivault://<transit key name>. Only those two schemes are linked; another fails the step. AWS credentials come from the SDK default chain (aws-actions/configure-aws-credentials). The Vault token is read from VAULT_TOKEN, which hashicorp/vault-action exports after a jwt login. Set enable-sigstore to false to sign with the KMS key alone"
   kms-aws-profile:
     description: "AWS shared-config profile for the awskms:// signer (default: the SDK default chain)"
+  vault-url:
+    description: "Vault address for a hashivault:// kms-ref (default: the VAULT_ADDR environment variable)"
+  vault-transit-path:
+    description: "Mount path of the Transit secrets engine for a hashivault:// kms-ref (default: transit)"
 
-  # === GCP KMS / Vault: declared so a value reaches the binary and is refused ===
+  # === Declared so a value reaches the binary and is refused ===
   # Removing them would let GitHub drop a value with only a warning, the silent
   # drop the refusal exists to stop.
   kms-gcp-credentials-file:
     description: "Not supported: refused. The Action links no GCP KMS signer; use the cilock CLI"
-  vault-url:
-    description: "Not supported: refused. The Action has no Vault signer; use the cilock CLI"
   vault-token:
-    description: "Not supported: refused. The Action has no Vault signer; use the cilock CLI"
+    description: "Not supported: refused. The Vault token is read from the VAULT_TOKEN environment variable; log in with hashicorp/vault-action instead"
 
   # === Timestamps ===
   timestamp-servers:

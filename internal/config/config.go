@@ -109,13 +109,22 @@ type Config struct {
 	IntermediatePaths []string
 
 	// KMS signer. KMSRef is a key reference URI whose scheme picks the
-	// provider (awskms://, and any other one the binary links); a scheme
-	// with no linked provider fails before the command runs. Credentials
-	// come from the provider's own default chain, never from an input.
+	// provider: awskms:// (AWS KMS) or hashivault://<key> (Vault Transit); a
+	// scheme with no linked provider fails before the command runs.
+	// Credentials come from the provider's own default chain, never from an
+	// input.
 	KMSRef string
 	// KMSAWSProfile is the AWS shared-config profile (cilock's
 	// --signer-kms-aws-profile). Empty means the SDK default chain.
 	KMSAWSProfile string
+	// VaultURL is the Vault address for a hashivault:// ref (cilock's
+	// --signer-kms-hashivault-addr). Empty means VAULT_ADDR. The token is
+	// never configuration: the Vault client reads VAULT_TOKEN, which
+	// hashicorp/vault-action exports after its login.
+	VaultURL string
+	// VaultTransitPath is the Transit mount (cilock's
+	// --signer-kms-hashivault-transit-secret-engine-path). Empty means transit.
+	VaultTransitPath string
 
 	// Timestamps
 	TimestampServers []string
@@ -162,5 +171,14 @@ func (c *Config) Validate() error {
 	if c.KMSAWSProfile != "" && c.KMSRef == "" {
 		return ErrKMSProfileWithoutRef
 	}
+	if c.KMSAWSProfile != "" && strings.HasPrefix(c.KMSRef, VaultTransitScheme) {
+		return ErrKMSProfileWithVaultRef
+	}
+	if (c.VaultURL != "" || c.VaultTransitPath != "") && !strings.HasPrefix(c.KMSRef, VaultTransitScheme) {
+		return ErrVaultInputWithoutHashivaultRef
+	}
 	return nil
 }
+
+// VaultTransitScheme is the kms-ref scheme of the Vault Transit signer.
+const VaultTransitScheme = "hashivault://"

@@ -141,3 +141,26 @@ func TestValidate_KMSAWSProfileNeedsKMSRef(t *testing.T) {
 	c = &Config{Command: "make", Step: "build", KMSAWSProfile: "ci", KMSRef: "awskms:///alias/release-signing"}
 	require.NoError(t, c.Validate())
 }
+
+// vault-url and vault-transit-path only shape the Vault Transit signer, which
+// a hashivault:// kms-ref selects. Without one they would apply to nothing,
+// so they are refused rather than dropped.
+func TestValidate_VaultInputsNeedHashivaultRef(t *testing.T) {
+	for _, c := range []*Config{
+		{Command: "make", Step: "build", VaultURL: "https://vault.example"},
+		{Command: "make", Step: "build", VaultTransitPath: "ci/transit"},
+		{Command: "make", Step: "build", VaultURL: "https://vault.example", KMSRef: "awskms:///alias/release-signing"},
+	} {
+		require.ErrorIs(t, c.Validate(), ErrVaultInputWithoutHashivaultRef)
+	}
+
+	c := &Config{Command: "make", Step: "build", VaultURL: "https://vault.example", VaultTransitPath: "ci/transit", KMSRef: "hashivault://release-signing"}
+	require.NoError(t, c.Validate())
+}
+
+// An AWS profile left over from a migration must not pass silently beside a
+// Vault ref, where it would apply to nothing.
+func TestValidate_AWSProfileRefusedWithHashivaultRef(t *testing.T) {
+	c := &Config{Command: "make", Step: "build", KMSAWSProfile: "release", KMSRef: "hashivault://release-signing"}
+	require.ErrorIs(t, c.Validate(), ErrKMSProfileWithVaultRef)
+}
