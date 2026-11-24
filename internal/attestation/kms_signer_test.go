@@ -43,8 +43,11 @@ import (
 // the operations it served.
 type fakeKMS struct {
 	key *ecdsa.PrivateKey
-	mu  sync.Mutex
-	ops []string
+	// refuse, when set, is the AWS error type every call is answered with,
+	// the way KMS answers a missing alias or a role without the permission.
+	refuse string
+	mu     sync.Mutex
+	ops    []string
 }
 
 func (f *fakeKMS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +55,14 @@ func (f *fakeKMS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.ops = append(f.ops, op)
 	f.mu.Unlock()
+
+	if f.refuse != "" {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.Header().Set("X-Amzn-ErrorType", f.refuse)
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"__type": f.refuse, "message": "refused by the fake KMS"})
+		return
+	}
 
 	var in struct {
 		KeyId       string
@@ -129,6 +140,9 @@ func TestBuildSigners_KMSRefSignsWithAWSKMS(t *testing.T) {
 	signers, err := buildSigners(context.Background(), cfg)
 	require.NoError(t, err)
 	require.Len(t, signers, 1, "kms-ref with sigstore off must yield exactly the KMS signer")
+	fake.mu.Lock()
+	assert.Equal(t, []string{"GetPublicKey"}, fake.ops, "building the signer must read the key, and only read it, before the command runs")
+	fake.mu.Unlock()
 
 	env, err := dsse.Sign("application/vnd.in-toto+json", bytes.NewReader([]byte(`{"k":"v"}`)), dsse.SignWithSigners(signers...))
 	require.NoError(t, err)
@@ -148,6 +162,29 @@ func TestBuildSigners_KMSRefSignsWithAWSKMS(t *testing.T) {
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	assert.Contains(t, fake.ops, "Sign", "signing must go to the endpoint AWS_ENDPOINT_URL names")
+}
+
+// An alias that does not exist, or a role that may not read the key, fails
+// while the signer is built, before the wrapped command runs, instead of
+// after it at the first Sign call.
+func TestBuildSigners_AWSKMSRefFailsBeforeTheCommand(t *testing.T) {
+	for _, refuse := range []string{"NotFoundException", "AccessDeniedException", "DisabledException"} {
+		t.Run(refuse, func(t *testing.T) {
+			fake := &fakeKMS{refuse: refuse}
+			srv := httptest.NewServer(fake)
+			t.Cleanup(srv.Close)
+			isolateAWS(t, srv.URL)
+
+			signers, err := buildSigners(context.Background(), &config.Config{KMSRef: "awskms:///alias/cilock-action-test"})
+			require.Error(t, err)
+			assert.Nil(t, signers)
+			assert.Contains(t, err.Error(), "cannot read its public key")
+			assert.Contains(t, err.Error(), refuse)
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			assert.Equal(t, []string{"GetPublicKey"}, fake.ops, "a refused key read must stop before any Sign call")
+		})
+	}
 }
 
 // The scheme picks the provider. A ref whose provider this binary does not

@@ -74,15 +74,18 @@ func kmsSigner(ctx context.Context, cfg *config.Config) (cryptoutil.Signer, erro
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kms signer: %w", err)
 	}
-	if vault {
-		// Building a Vault signer makes no server call. Read the public key
-		// now, so a key that does not exist, or that the token cannot read,
-		// fails the step before the wrapped command runs rather than after.
-		if v, ok := s.(interface{ Bytes() ([]byte, error) }); ok {
-			if _, err := v.Bytes(); err != nil {
-				return nil, fmt.Errorf("kms key %s: cannot read its public key: %w", cfg.KMSRef, err)
-			}
-		}
+	// Building a KMS signer makes no server call, for AWS or Vault. Read the
+	// public key now, so a key that does not exist, or that the credentials
+	// cannot read, fails the step before the wrapped command runs rather than
+	// after it. Signing reads the same public key first (the AWS signer's
+	// getCMK, the Transit signer's key read), so this asks for no permission
+	// signing does not already need.
+	v, ok := s.(interface{ Bytes() ([]byte, error) })
+	if !ok {
+		return nil, fmt.Errorf("kms key %s: signer %T cannot read its public key", cfg.KMSRef, s)
+	}
+	if _, err := v.Bytes(); err != nil {
+		return nil, fmt.Errorf("kms key %s: cannot read its public key: %w", cfg.KMSRef, err)
 	}
 	return s, nil
 }
