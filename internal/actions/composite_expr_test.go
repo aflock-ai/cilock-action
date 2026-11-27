@@ -312,14 +312,24 @@ func TestRunComposite_CancellationKillsStepChildren(t *testing.T) {
 		t.Skip("process groups")
 	}
 	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
 	late := filepath.Join(dir, "late")
 	meta := &ActionMetadata{Runs: ActionRuns{Using: "composite", Steps: []CompositeStep{
-		{Run: "(sleep 1; touch " + late + ") &\nsleep 30", Shell: "bash"},
+		{Run: "(touch " + ready + "; sleep 0.5; touch " + late + ") &\nsleep 30", Shell: "bash"},
 	}}}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	// Cancel only once the child is running, so the test cannot pass by
+	// cancelling before bash started it. The child would touch late 500ms
+	// after ready: waiting 1s after the cancel puts the check well past the
+	// moment a surviving child writes.
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	require.Error(t, inputRunner(nil).runComposite(ctx, meta, dir))
-	time.Sleep(2 * time.Second)
+	done := make(chan error, 1)
+	go func() { done <- inputRunner(nil).runComposite(ctx, meta, dir) }()
+	require.Eventually(t, func() bool { _, err := os.Stat(ready); return err == nil }, 5*time.Second, 5*time.Millisecond,
+		"the step's child never started")
+	cancel()
+	require.Error(t, <-done)
+	time.Sleep(time.Second)
 	assert.NoFileExists(t, late, "a child of the cancelled step kept running")
 }
 
