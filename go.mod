@@ -283,3 +283,10 @@ replace github.com/aflock-ai/rookery/plugins/attestors/test-results => ../rooker
 replace github.com/zricethezav/gitleaks/v8 => ../rookery/security-patches/gitleaks-slim
 
 replace github.com/aflock-ai/rookery/plugins/attestors/semgrep => ../rookery/plugins/attestors/semgrep
+
+// TestifySec forks of digitorus pkcs7 and timestamp (#24619), so CMS and RFC 3161
+// changes (ML-DSA SignerInfo, no SHA-1) land in one place for every consumer.
+// See security-patches/pkcs7/README.md and security-patches/timestamp/README.md.
+replace github.com/digitorus/pkcs7 => ../rookery/security-patches/pkcs7
+
+replace github.com/digitorus/timestamp => ../rookery/security-patches/timestamp
