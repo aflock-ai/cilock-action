@@ -35,17 +35,21 @@ func TestTemplatesNameNoPublicHostOrImage(t *testing.T) {
 	}
 }
 
-// TestPlatformTemplateImageIsAnInput: the container image comes from an input
-// with a default, and the job uses it, so a private registry mirror is one
-// include line.
-func TestPlatformTemplateImageIsAnInput(t *testing.T) {
+// TestPlatformTemplateImageIsARequiredInput: the container image comes from an
+// input and the job uses it, so a private registry mirror is one include line.
+// The input has no default (#24888). Any default is an image the template
+// author chose: "curlimages/curl:8.10.1" named no host, so a runner resolved it
+// on Docker Hub and an air-gapped job failed at the pull, and no public
+// registry is reachable there either. Without a default GitLab refuses the
+// include at lint and names the input.
+func TestPlatformTemplateImageIsARequiredInput(t *testing.T) {
 	spec, body := docs(t, platformTemplate)
 	in, ok := spec["spec"].(map[string]any)["inputs"].(map[string]any)["image"].(map[string]any)
 	if !ok {
 		t.Fatal("spec.inputs.image missing")
 	}
-	if def, _ := in["default"].(string); def == "" {
-		t.Errorf("image needs a non-empty default (GitLab refuses an empty image); got %v", in["default"])
+	if def, has := in["default"]; has {
+		t.Errorf("image has the default %q; it must be required, like platform_url", def)
 	}
 	if got := body[".cilock"].(map[string]any)["image"]; got != "$[[ inputs.image ]]" {
 		t.Errorf(".cilock.image = %v, want $[[ inputs.image ]]", got)

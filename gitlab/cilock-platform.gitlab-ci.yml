@@ -11,10 +11,11 @@ spec:
       default: ""
     image:
       description: >-
-        Container image the job runs in. It needs curl, sha256sum and a POSIX shell. In an
-        air gap, point it at a copy in your private registry. A job that sets its own
-        `image:` overrides this.
-      default: "curlimages/curl:8.10.1"
+        Container image the job runs in, by its full name with the registry host, for
+        example registry.example-org.example/tools/curl:8. It needs curl, sha256sum and a
+        POSIX shell. Required: there is no default, because a default is a public
+        registry a private runner may not reach. A job that sets its own `image:`
+        overrides this.
 ---
 # cilock for GitLab CI, signing and uploading with the job's own identity.
 #
@@ -28,6 +29,7 @@ spec:
 #       file: /cilock-platform.gitlab-ci.yml
 #       inputs:
 #         platform_url: https://testifysec.example-org.example
+#         image: registry.example-org.example/tools/curl:8
 #   build:
 #     extends: .cilock
 #     script:
