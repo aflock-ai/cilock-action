@@ -16,8 +16,10 @@
 package config
 
 import (
+	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aflock-ai/rookery/platformauth"
 	"github.com/aflock-ai/rookery/plugins/attestors/commandrun"
@@ -118,13 +120,29 @@ type Config struct {
 	// --signer-kms-aws-profile). Empty means the SDK default chain.
 	KMSAWSProfile string
 	// VaultURL is the Vault address for a hashivault:// ref (cilock's
-	// --signer-kms-hashivault-addr). Empty means VAULT_ADDR. The token is
-	// never configuration: the Vault client reads VAULT_TOKEN, which
-	// hashicorp/vault-action exports after its login.
+	// --signer-kms-hashivault-addr) and for the Vault PKI signer. Empty means
+	// VAULT_ADDR. The token is never configuration: both signers read
+	// VAULT_TOKEN, which hashicorp/vault-action exports after its login.
 	VaultURL string
 	// VaultTransitPath is the Transit mount (cilock's
 	// --signer-kms-hashivault-transit-secret-engine-path). Empty means transit.
 	VaultTransitPath string
+
+	// Vault PKI signer: Vault's PKI engine issues a short-lived certificate
+	// and key per run (rookery's "vault" signer). VaultPKIRole selects it;
+	// every other VaultPKI* field and VaultNamespace shape that request and
+	// is refused without it.
+	VaultPKIRole string
+	// VaultPKIPath is the PKI mount. Empty means pki.
+	VaultPKIPath       string
+	VaultPKICommonName string
+	VaultPKIAltNames   []string
+	// VaultPKITTL is the certificate lifetime asked for. Zero means the
+	// role's ttl.
+	VaultPKITTL time.Duration
+	// VaultNamespace is the Vault Enterprise namespace for the PKI request.
+	// Empty means VAULT_NAMESPACE.
+	VaultNamespace string
 
 	// Timestamps
 	TimestampServers []string
@@ -174,11 +192,60 @@ func (c *Config) Validate() error {
 	if c.KMSAWSProfile != "" && strings.HasPrefix(c.KMSRef, VaultTransitScheme) {
 		return ErrKMSProfileWithVaultRef
 	}
-	if (c.VaultURL != "" || c.VaultTransitPath != "") && !strings.HasPrefix(c.KMSRef, VaultTransitScheme) {
+	if err := c.validateVaultPKI(); err != nil {
+		return err
+	}
+	transit := strings.HasPrefix(c.KMSRef, VaultTransitScheme)
+	if c.VaultTransitPath != "" && !transit {
+		return ErrVaultInputWithoutHashivaultRef
+	}
+	if c.VaultURL != "" && !transit && c.VaultPKIRole == "" {
 		return ErrVaultInputWithoutHashivaultRef
 	}
 	return c.validateEndpoints()
 }
+
+// validateVaultPKI refuses a PKI input that would apply to nothing, and a
+// PKI signer that could not produce evidence which still verifies once its
+// certificate has expired.
+func (c *Config) validateVaultPKI() error {
+	if c.VaultPKIRole == "" {
+		if c.VaultPKIPath != "" || c.VaultPKICommonName != "" || len(c.VaultPKIAltNames) > 0 ||
+			c.VaultPKITTL != 0 || c.VaultNamespace != "" {
+			return ErrVaultPKIInputWithoutRole
+		}
+		return nil
+	}
+	// A signature carries no time of its own: without an RFC 3161 timestamp
+	// rookery checks the certificate against the wall clock only when the
+	// verifier opts in (attestation/dsse/verify.go, ErrNoTimestamp), so the
+	// envelope stops verifying when the certificate expires, minutes later.
+	if len(c.TimestampServers) == 0 {
+		return ErrVaultPKIWithoutTimestamp
+	}
+	// The signer replaces a certificate with under a minute left at signing
+	// (attestation/vault_pki.go); a ttl this short leaves no room to sign.
+	if c.VaultPKITTL != 0 && c.VaultPKITTL < MinVaultPKITTL {
+		return ErrVaultPKITTLTooShort
+	}
+	if c.VaultAddr() == "" {
+		return ErrVaultPKIWithoutURL
+	}
+	return nil
+}
+
+// VaultAddr is the address both Vault signers ask: vault-url, else
+// VAULT_ADDR, the variable hashicorp/vault-action and the Vault CLI read.
+func (c *Config) VaultAddr() string {
+	if c.VaultURL != "" {
+		return c.VaultURL
+	}
+	return os.Getenv("VAULT_ADDR")
+}
+
+// MinVaultPKITTL is the shortest vault-pki-ttl accepted: twice the minute
+// the signer needs left on a certificate to sign and timestamp with it.
+const MinVaultPKITTL = 2 * time.Minute
 
 // VaultTransitScheme is the kms-ref scheme of the Vault Transit signer.
 const VaultTransitScheme = "hashivault://"

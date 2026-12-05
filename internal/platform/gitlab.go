@@ -58,6 +58,13 @@ func ParseGitLab() (*config.Config, error) {
 		VaultURL:         glEnv("VAULT_URL"),
 		VaultTransitPath: glEnv("VAULT_TRANSIT_PATH"),
 
+		// Vault PKI signer
+		VaultPKIRole:       glEnv("VAULT_PKI_ROLE"),
+		VaultPKIPath:       glEnv("VAULT_PKI_PATH"),
+		VaultPKICommonName: glEnv("VAULT_PKI_COMMON_NAME"),
+		VaultPKIAltNames:   splitAttestations(glEnv("VAULT_PKI_ALT_NAMES")),
+		VaultNamespace:     glEnv("VAULT_NAMESPACE"),
+
 		// Environment filtering
 		EnvFilterSensitiveVars: glEnvBool("ENV_FILTER_SENSITIVE_VARS"),
 
@@ -122,6 +129,10 @@ func ParseGitLab() (*config.Config, error) {
 		return nil, err
 	}
 	c.TimestampAllowHTTP = allowHTTP
+
+	if c.VaultPKITTL, err = parseVaultPKITTL("CILOCK_VAULT_PKI_TTL", glEnv("VAULT_PKI_TTL")); err != nil {
+		return nil, err
+	}
 
 	// Intermediates
 	if v := glEnv("INTERMEDIATES"); v != "" {

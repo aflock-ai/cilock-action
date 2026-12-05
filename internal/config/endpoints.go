@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
 	"strings"
 )
 
@@ -68,12 +67,8 @@ func (c *Config) validateEndpoints() error {
 			endpoint{"fulcio-url", c.FulcioURL},
 			endpoint{"fulcio-oidc-issuer", c.FulcioOIDCIssuer})
 	}
-	if strings.HasPrefix(c.KMSRef, VaultTransitScheme) {
-		vault := c.VaultURL
-		if vault == "" {
-			vault = os.Getenv("VAULT_ADDR") // the signer's fallback
-		}
-		eps = append(eps, endpoint{"vault-url", vault})
+	if strings.HasPrefix(c.KMSRef, VaultTransitScheme) || c.VaultPKIRole != "" {
+		eps = append(eps, endpoint{"vault-url", c.VaultAddr()})
 	}
 	for _, e := range eps {
 		if e.value == "" {

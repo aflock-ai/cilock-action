@@ -18,6 +18,7 @@ require (
 	github.com/aflock-ai/rookery/plugins/signers/file v0.0.0
 	github.com/aflock-ai/rookery/plugins/signers/fulcio v0.0.0
 	github.com/aflock-ai/rookery/plugins/signers/kms/aws v0.0.0
+	github.com/aflock-ai/rookery/plugins/signers/vault v0.0.0
 	github.com/aflock-ai/rookery/plugins/signers/vault-transit v0.0.0
 	github.com/aflock-ai/rookery/presets/cicd v0.0.0
 	github.com/digitorus/timestamp v0.0.0-20250524132541-c45532741eea
@@ -263,6 +264,8 @@ replace github.com/aflock-ai/rookery/plugins/signers/file => ../rookery/plugins/
 replace github.com/aflock-ai/rookery/plugins/signers/fulcio => ../rookery/plugins/signers/fulcio
 
 replace github.com/aflock-ai/rookery/plugins/signers/kms/aws => ../rookery/plugins/signers/kms/aws
+
+replace github.com/aflock-ai/rookery/plugins/signers/vault => ../rookery/plugins/signers/vault
 
 replace github.com/aflock-ai/rookery/plugins/signers/vault-transit => ../rookery/plugins/signers/vault-transit
 

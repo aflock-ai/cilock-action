@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/aflock-ai/rookery/plugins/attestors/commandrun"
@@ -96,6 +97,13 @@ func ParseGitHub() (*config.Config, error) {
 		KMSAWSProfile:    ghInput("KMS_AWS_PROFILE"),
 		VaultURL:         ghInput("VAULT_URL"),
 		VaultTransitPath: ghInput("VAULT_TRANSIT_PATH"),
+
+		// Vault PKI signer
+		VaultPKIRole:       ghInput("VAULT_PKI_ROLE"),
+		VaultPKIPath:       ghInput("VAULT_PKI_PATH"),
+		VaultPKICommonName: ghInput("VAULT_PKI_COMMON_NAME"),
+		VaultPKIAltNames:   splitAttestations(ghInput("VAULT_PKI_ALT_NAMES")),
+		VaultNamespace:     ghInput("VAULT_NAMESPACE"),
 
 		// Environment filtering
 		EnvFilterSensitiveVars: ghInputBool("ENV_FILTER_SENSITIVE_VARS"),
@@ -175,6 +183,10 @@ func ParseGitHub() (*config.Config, error) {
 		return nil, err
 	}
 	c.TimestampAllowHTTP = allowHTTP
+
+	if c.VaultPKITTL, err = parseVaultPKITTL("vault-pki-ttl", ghInput("VAULT_PKI_TTL")); err != nil {
+		return nil, err
+	}
 
 	// Intermediates — comma-separated
 	if v := ghInput("INTERMEDIATES"); v != "" {
@@ -314,11 +326,29 @@ func unsupportedCilockArgs(input, _ string) error {
 		"or run the cilock CLI for flags the Action does not expose", input)
 }
 
+// parseVaultPKITTL reads the PKI certificate lifetime as a Go duration
+// ("10m"). Empty means the role's ttl. A value that does not parse, a bare
+// number, or one that is not positive is refused: read as "use the role's
+// ttl", it would hand the run a certificate of a lifetime nobody asked for.
+func parseVaultPKITTL(input, v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %q is not a duration such as 10m: %w", input, v, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s: %q must be positive", input, v)
+	}
+	return d, nil
+}
+
 // unappliedInput is the refusal for an input the Action accepts but has
 // nothing to apply it with. Like unsupportedCilockArgs it never repeats the
 // value, which for a vault-token is a credential.
 func unappliedInput(input string) error {
-	return fmt.Errorf("%s is not supported: the Action signs with Fulcio, a key file, or an AWS KMS or Vault Transit kms-ref only and has "+
+	return fmt.Errorf("%s is not supported: the Action signs with Fulcio, a key file, an AWS KMS or Vault Transit kms-ref, or a Vault PKI role only and has "+
 		"no GCP KMS, SBOM/SLSA export or rookery-builder support, so its value would be ignored. "+
 		"Use the cilock CLI with a binary built for that signer or export", input)
 }
@@ -328,7 +358,7 @@ func unappliedInput(input string) error {
 // exports it after its login; an input would put the credential in the
 // workflow file. Like unappliedInput it never repeats the value.
 func vaultTokenInput(input string) error {
-	return fmt.Errorf("%s is not supported: the Vault Transit signer reads its token from the VAULT_TOKEN "+
+	return fmt.Errorf("%s is not supported: the Vault signers read their token from the VAULT_TOKEN "+
 		"environment variable, never from an input. Log in to Vault before this step (on GitHub, hashicorp/vault-action "+
 		"with method jwt and exportToken: true) and remove %s", input, input)
 }

@@ -328,6 +328,16 @@ func buildSigners(ctx context.Context, cfg *config.Config) ([]cryptoutil.Signer,
 		signers = append(signers, s)
 	}
 
+	// Vault PKI signer. Issues its first certificate here, before the
+	// wrapped command, and a fresh one at signing if that has run out.
+	if cfg.VaultPKIRole != "" {
+		s, err := vaultPKISigner(ctx, cfg)
+		if err != nil {
+			return nil, err
+		}
+		signers = append(signers, s)
+	}
+
 	return signers, nil
 }
 

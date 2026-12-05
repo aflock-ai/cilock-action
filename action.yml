@@ -159,9 +159,23 @@ inputs:
   kms-aws-profile:
     description: "AWS shared-config profile for the awskms:// signer (default: the SDK default chain)"
   vault-url:
-    description: "Vault address for a hashivault:// kms-ref (default: the VAULT_ADDR environment variable)"
+    description: "Vault address for a hashivault:// kms-ref or a vault-pki-role (default: the VAULT_ADDR environment variable)"
   vault-transit-path:
     description: "Mount path of the Transit secrets engine for a hashivault:// kms-ref (default: transit)"
+
+  # === Vault PKI signer (short-lived certificate per run) ===
+  vault-pki-role:
+    description: "Vault PKI role to issue the signing certificate from. Setting it turns the Vault PKI signer on: Vault issues a key and a short-lived certificate for this run, and the envelope carries the certificate and its chain. The token is read from VAULT_TOKEN (hashicorp/vault-action with exportToken). Requires timestamp-servers, which the platform default provides"
+  vault-pki-path:
+    description: "Mount path of the PKI secrets engine (default: pki)"
+  vault-pki-common-name:
+    description: "Common name for the issued certificate; the role must allow it"
+  vault-pki-alt-names:
+    description: "Comma- or space-separated subject alt names for the issued certificate; the role must allow each"
+  vault-pki-ttl:
+    description: "Lifetime of the issued certificate as a duration such as 10m (default: the role's ttl)"
+  vault-namespace:
+    description: "Vault Enterprise namespace for the PKI request (default: the VAULT_NAMESPACE environment variable)"
 
   # === Declared so a value reaches the binary and is refused ===
   # Removing them would let GitHub drop a value with only a warning, the silent
