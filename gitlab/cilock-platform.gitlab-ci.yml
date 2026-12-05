@@ -21,7 +21,7 @@ spec:
 #
 # One-time setup, by a tenant admin (no secret is ever stored in GitLab):
 #   cilock login --platform-url <platform_url> --allow-trust
-#   cilock trust gitlab <group>/<project> --host <gitlab-host> --platform-url <platform_url>
+#   cilock trust gitlab <project-id> --host <gitlab-host> --platform-url <platform_url>
 #
 # Then, in .gitlab-ci.yml:
 #   include:
