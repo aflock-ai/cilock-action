@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "v4.13.0",
+  "sha256": {
+    "darwin/amd64": "9a462e9ec7fb6372d560798397c8e4b758643aa1f940075ef0914b9965430954",
+    "darwin/arm64": "2fe98db23b24218fde4f62dfeabf9e7c1e71229550f4a6bd22187bea204d5984",
+    "linux/amd64": "f07bfd3005c051c72754876322955e78d886995b04cfae667bf24acbd99c3359",
+    "linux/arm64": "0e2e654ba01ae882caaef45313cdcbdcbc633956ff2a66c075c33828e21ecef7"
+  }
+}
