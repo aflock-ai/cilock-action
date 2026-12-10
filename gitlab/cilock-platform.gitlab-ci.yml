@@ -34,6 +34,18 @@ spec:
 #     extends: .cilock
 #     script:
 #       - cilock run --step build -- make
+#   verify:                       # last: the platform's verdict on this commit
+#     extends: .cilock
+#     stage: .post
+#     script:
+#       - cilock verify --commit "$CI_COMMIT_SHA"
+#
+# The verify job runs as the job, with the same tokens: the platform verifies the
+# commit the job's token names (CI_COMMIT_SHA) under every policy bound to this
+# project's product, signs a VSA, and the job fails unless every policy passed. A
+# job can verify nothing else: not another commit, not another project. A project
+# trusted before CI verify existed needs attestation:verify added to its trust
+# once, by an owner or admin in the platform; the job's error links there.
 #
 # Why three ID tokens and not one: each is sent to exactly one platform door, and
 # a token is only accepted at the door its audience names. SIGSTORE_ID_TOKEN (aud
