@@ -82,9 +82,7 @@ runs:
 }
 
 func TestExecute_Docker(t *testing.T) {
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker not available")
-	}
+	skipWithoutDockerDaemon(t)
 
 	actionDir := makeActionDir(t, `
 name: test-docker-action
