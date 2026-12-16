@@ -90,7 +90,9 @@ func skipWithoutDockerDaemon(t *testing.T) {
 		t.Fatalf("could not tell whether a docker daemon is here, so this test neither runs nor skips: %v", err)
 	}
 	if why != "" {
-		t.Skip(why)
+		// judge's dockerprobe.AbsentSkipPrefix: judge's local ring fails a
+		// suite that skips with it where it promised a daemon (#25684).
+		t.Skip("no docker daemon here (verified absent): " + why)
 	}
 }
 
